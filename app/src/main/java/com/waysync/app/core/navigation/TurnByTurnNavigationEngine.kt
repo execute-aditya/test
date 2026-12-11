@@ -203,6 +203,7 @@ class TurnByTurnNavigationEngine private constructor(
 
     private var simJob: Job? = null
     private var lastRerouteAtMillis: Long = 0L
+    private var consecutiveOffRouteCount: Int = 0
     private var activeMode: TravelMode = TravelMode.MOTORCYCLE
 
     fun startNavigation(trip: Trip, currentUserId: String, targetOverride: Place? = null) {
@@ -266,6 +267,7 @@ class TurnByTurnNavigationEngine private constructor(
         simJob?.cancel()
         tripSession.setSimulating(false)
         lastRerouteAtMillis = 0L
+        consecutiveOffRouteCount = 0
 
         val firstStep = baseRoute.steps.firstOrNull()
         val firstDist = firstStep?.let { NavigationMath.distanceMeters(initialPos, it.endLocation).toInt() }
@@ -323,7 +325,12 @@ class TurnByTurnNavigationEngine private constructor(
         val remainingDur = (remainingDist / speedMps).toInt().coerceAtLeast(0)
 
         val polyDist = NavigationMath.distanceToPolylineMeters(point, route.polyline)
-        val offRoute = polyDist > OFF_ROUTE_THRESHOLD_M
+        if (polyDist > OFF_ROUTE_THRESHOLD_M) {
+            consecutiveOffRouteCount += 1
+        } else {
+            consecutiveOffRouteCount = 0
+        }
+        val offRoute = consecutiveOffRouteCount >= 2
 
         val computedBearing = bearingDeg ?: current.userLocation?.let { prev ->
             if (NavigationMath.distanceMeters(prev, point) > 2.0) NavigationMath.bearingDegrees(prev, point)
@@ -480,7 +487,7 @@ class TurnByTurnNavigationEngine private constructor(
 
     companion object {
         const val STEP_ADVANCE_RADIUS_M = 30.0
-        const val OFF_ROUTE_THRESHOLD_M = 60.0
+        const val OFF_ROUTE_THRESHOLD_M = 65.0
         const val REROUTE_COOLDOWN_MS = 10_000L
         private val ETA_FORMATTER = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
     }

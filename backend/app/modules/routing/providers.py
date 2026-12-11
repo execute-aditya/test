@@ -434,6 +434,148 @@ class OpenRouteServiceProvider(RoutingProvider):
         )
 
 
+OSRM_TIMEOUT_SECONDS = 4.0
+
+
+class OSRMProvider(RoutingProvider):
+    """Free, keyless road-snapped routing via public OSRM."""
+
+    def __init__(self, fallback: FallbackRoutingProvider) -> None:
+        self._fallback = fallback
+
+    @staticmethod
+    def _map_maneuver(m_type: str, modifier: str) -> str:
+        t = (m_type or "").lower()
+        mod = (modifier or "").lower()
+        if t == "depart":
+            return "DEPART"
+        if t == "arrive":
+            return "ARRIVE"
+        if t in {"roundabout", "rotary", "roundabout turn"}:
+            return "ROUNDABOUT"
+        if "left" in mod:
+            return "KEEP_LEFT" if "slight" in mod else "TURN_LEFT"
+        if "right" in mod:
+            return "KEEP_RIGHT" if "slight" in mod else "TURN_RIGHT"
+        return "STRAIGHT"
+
+    @staticmethod
+    def _format_instruction(maneuver: str, road: str) -> str:
+        street = road.strip() or "the road"
+        if maneuver == "DEPART":
+            return f"Head onto {street}"
+        if maneuver == "ARRIVE":
+            return "Arrive at your destination"
+        if maneuver == "TURN_LEFT":
+            return f"Turn left onto {street}"
+        if maneuver == "TURN_RIGHT":
+            return f"Turn right onto {street}"
+        if maneuver == "KEEP_LEFT":
+            return f"Keep left onto {street}"
+        if maneuver == "KEEP_RIGHT":
+            return f"Keep right onto {street}"
+        if maneuver == "ROUNDABOUT":
+            return f"At the roundabout, take exit onto {street}"
+        return f"Continue onto {street}"
+
+    async def get_routes(
+        self,
+        origin: GeoCoord,
+        destination: GeoCoord,
+        mode: str,
+        avoid_tolls: bool = False,
+    ) -> list[RouteCandidate]:
+        m = mode.upper()
+        profile = {
+            "BICYCLE": "bike",
+            "WALKING": "foot",
+        }.get(m, "driving")
+        url = (
+            f"https://router.project-osrm.org/route/v1/{profile}/"
+            f"{origin.lng},{origin.lat};{destination.lng},{destination.lat}"
+            "?overview=full&geometries=polyline&steps=true&alternatives=true"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=OSRM_TIMEOUT_SECONDS) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                data = resp.json()
+
+            routes = data.get("routes", [])[:3]
+            if not routes:
+                raise ValueError("No OSRM routes returned")
+
+            labels = ["Fastest", "Balanced", "Alternative"]
+            out: list[RouteCandidate] = []
+            for idx, rt in enumerate(routes):
+                poly = rt.get("geometry", "")
+                dist_m = int(rt.get("distance", 0))
+                dur_s = int(rt.get("duration", 0))
+                steps: list[RouteStep] = []
+                raw_steps = []
+                for leg in rt.get("legs", []):
+                    raw_steps.extend(leg.get("steps", []))
+
+                for s_idx, st in enumerate(raw_steps):
+                    maneuver_obj = st.get("maneuver", {})
+                    loc = maneuver_obj.get("location", [origin.lng, origin.lat])
+                    next_loc = (
+                        raw_steps[s_idx + 1].get("maneuver", {}).get("location", [destination.lng, destination.lat])
+                        if s_idx + 1 < len(raw_steps)
+                        else [destination.lng, destination.lat]
+                    )
+                    maneuver = self._map_maneuver(
+                        maneuver_obj.get("type", ""),
+                        maneuver_obj.get("modifier", ""),
+                    )
+                    road_name = st.get("name") or ""
+                    steps.append(
+                        RouteStep(
+                            step_index=s_idx,
+                            instruction=self._format_instruction(maneuver, road_name),
+                            maneuver=maneuver,
+                            distance_m=int(st.get("distance", 0)),
+                            duration_s=int(st.get("duration", 0)),
+                            start_lat=float(loc[1]),
+                            start_lng=float(loc[0]),
+                            end_lat=float(next_loc[1]),
+                            end_lng=float(next_loc[0]),
+                        )
+                    )
+
+                if not steps and poly:
+                    steps = _build_synthetic_steps(decode_polyline(poly), dist_m, dur_s, labels[idx], m)
+
+                out.append(
+                    RouteCandidate(
+                        id=f"osrm-{uuid4().hex[:8]}",
+                        name=f"{labels[idx]} route",
+                        mode=m,
+                        provider="osrm",
+                        polyline=poly,
+                        distance_m=dist_m,
+                        duration_s=dur_s,
+                        has_tolls=False,
+                        steps=steps,
+                    )
+                )
+            if out:
+                return out
+        except Exception:
+            pass
+        return await self._fallback.get_routes(origin, destination, mode, avoid_tolls)
+
+    async def get_eta(self, origin: GeoCoord, destination: GeoCoord, mode: str) -> EtaResult:
+        routes = await self.get_routes(origin, destination, mode)
+        fastest = min(routes, key=lambda r: r.duration_s)
+        return EtaResult(
+            distance_m=fastest.distance_m,
+            duration_s=fastest.duration_s,
+            provider=fastest.provider,
+            note=fastest.note,
+        )
+
+
 def build_routing_provider(settings: Settings) -> RoutingProvider:
     fallback = FallbackRoutingProvider()
     choice = settings.routing_provider.lower().strip()
@@ -441,4 +583,6 @@ def build_routing_provider(settings: Settings) -> RoutingProvider:
         return GoogleRoutesProvider(settings.google_routes_api_key, fallback)
     if choice == "ors" and settings.ors_api_key:
         return OpenRouteServiceProvider(settings.ors_api_key, fallback)
+    if choice == "osrm":
+        return OSRMProvider(fallback)
     return fallback

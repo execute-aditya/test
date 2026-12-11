@@ -406,6 +406,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onGroupSelected = vm::selectGroup,
                         onNameChange = vm::setTripName,
                         onDestinationChange = vm::setDestination,
+                        onSelectSuggestion = vm::selectPlaceSuggestion,
                         onActivityChange = vm::setActivity,
                         onModeChange = vm::setMode,
                         onCycleStartTime = vm::cycleStartTime,
@@ -493,6 +494,9 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onStopNavigation = vm::stopNavigation,
                         onToggleNavMute = vm::toggleNavMute,
                         onToggleSimulation = vm::toggleSimulation,
+                        onDropSyncPoint = { tid, point ->
+                            vm.addSyncPoint(tid, "Pinned Stop", point) {}
+                        },
                     )
                 }
 

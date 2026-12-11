@@ -5,12 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.waysync.app.core.data.AuthRepository
 import com.waysync.app.core.data.GroupRepository
 import com.waysync.app.core.data.TripRepository
+import com.waysync.app.core.location.TripSession
 import com.waysync.app.core.model.*
+import com.waysync.app.core.network.PhotonPlaceSearch
 import com.waysync.app.core.network.TripSummaryDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,8 +31,11 @@ sealed interface SummaryState {
 data class NewTripUiState(
     val groupId: String = "",
     val tripName: String = "Lonavala Sunday Run",
+    val originName: String = "Current Location",
+    val originLocation: GeoPoint = GeoPoint(18.990, 73.110),
     val destinationName: String = "Tiger Point, Lonavala",
     val destinationLocation: GeoPoint = GeoPoint(18.694, 73.376),
+    val placeSuggestions: List<Place> = emptyList(),
     val activityLabel: String = "Motorcycle ride",
     val mode: TravelMode = TravelMode.MOTORCYCLE,
     val scheduledAt: Instant = Instant.now().plusSeconds(86400),
@@ -42,7 +49,11 @@ class TripsViewModel @Inject constructor(
     private val auth: AuthRepository,
     private val groupRepo: GroupRepository,
     private val tripRepo: TripRepository,
+    private val tripSession: TripSession,
+    private val photonSearch: PhotonPlaceSearch? = null,
 ) : ViewModel() {
+
+    private var searchJob: Job? = null
 
     private val summaryState = MutableStateFlow<SummaryState>(SummaryState.Loading)
     val summary = summaryState.asStateFlow()
@@ -70,8 +81,11 @@ class TripsViewModel @Inject constructor(
         val defaultGroup = groupId?.takeIf { id -> groupRepo.groups.value.any { it.id == id } }
             ?: groupRepo.groups.value.firstOrNull()?.id.orEmpty()
         val defaultMode = auth.currentUser.value?.defaultMode ?: TravelMode.MOTORCYCLE
+        val liveOrigin = tripSession.state.value.lastPoint ?: GeoPoint(18.990, 73.110)
         draft.value = NewTripUiState(
             groupId = defaultGroup,
+            originName = "Current Location",
+            originLocation = liveOrigin,
             mode = defaultMode,
             scheduledAt = Instant.now().plusSeconds(86400),
         )
@@ -79,8 +93,32 @@ class TripsViewModel @Inject constructor(
 
     fun selectGroup(groupId: String) = draft.update { it.copy(groupId = groupId, error = null) }
     fun setTripName(name: String) = draft.update { it.copy(tripName = name, error = null) }
-    fun setDestination(name: String, point: GeoPoint = GeoPoint(18.694, 73.376)) =
+    fun setDestination(name: String, point: GeoPoint = GeoPoint(18.694, 73.376)) {
+        val isTyping = point == draft.value.destinationLocation && name != draft.value.destinationName
         draft.update { it.copy(destinationName = name, destinationLocation = point, error = null) }
+        if (isTyping && photonSearch != null) {
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
+                delay(250)
+                val results = photonSearch.search(name)
+                draft.update { it.copy(placeSuggestions = results) }
+            }
+        } else {
+            draft.update { it.copy(placeSuggestions = emptyList()) }
+        }
+    }
+
+    fun selectPlaceSuggestion(place: Place) {
+        searchJob?.cancel()
+        draft.update {
+            it.copy(
+                destinationName = place.name,
+                destinationLocation = place.location,
+                placeSuggestions = emptyList(),
+                error = null,
+            )
+        }
+    }
 
     fun setActivity(label: String) = draft.update { it.copy(activityLabel = label) }
     fun setMode(mode: TravelMode) = draft.update { it.copy(mode = mode) }
@@ -106,11 +144,12 @@ class TripsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching {
+                val originPoint = tripSession.state.value.lastPoint ?: current.originLocation
                 tripRepo.createTrip(
                     groupId = gId,
                     name = current.tripName,
                     activityLabel = current.activityLabel,
-                    origin = Place("Panvel", GeoPoint(18.990, 73.110)),
+                    origin = Place(current.originName, originPoint),
                     destination = Place(current.destinationName.trim(), current.destinationLocation),
                     mode = current.mode,
                     scheduledAt = current.scheduledAt,

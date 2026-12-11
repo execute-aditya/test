@@ -135,7 +135,7 @@ class WaySyncViewModelsTest {
             },
             scope = navScope,
         )
-        val tripsVm = TripsViewModel(repo, repo, repo)
+        val tripsVm = TripsViewModel(repo, repo, repo, tripSession)
         val mapVm = LiveMapViewModel(repo, repo, repo, tripSession, navEngine)
         val safetyVm = SafetyViewModel(repo, repo, repo, repo, navEngine)
         val profileVm = ProfileViewModel(repo, repo, repo, repo)

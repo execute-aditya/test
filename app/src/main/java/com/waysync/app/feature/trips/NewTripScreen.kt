@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -58,6 +59,7 @@ fun NewTripScreen(
     onGroupSelected: (String) -> Unit,
     onNameChange: (String) -> Unit,
     onDestinationChange: (String, GeoPoint) -> Unit,
+    onSelectSuggestion: (com.waysync.app.core.model.Place) -> Unit = {},
     onActivityChange: (String) -> Unit,
     onModeChange: (TravelMode) -> Unit,
     onCycleStartTime: () -> Unit,
@@ -124,6 +126,22 @@ fun NewTripScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Origin", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = WaySyncColors.Surface,
+                        border = BorderStroke(1.dp, WaySyncColors.Border),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = WaySyncColors.Primary, modifier = Modifier.size(18.dp))
+                            Text(uiState.originName, style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.Text)
+                        }
+                    }
                     Text("Destination", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
                     OutlinedTextField(
                         value = uiState.destinationName,
@@ -137,6 +155,32 @@ fun NewTripScreen(
                         colors = waySyncFieldColors(),
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
+                    if (uiState.placeSuggestions.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = WaySyncColors.Surface,
+                            border = BorderStroke(1.dp, WaySyncColors.Border),
+                            shadowElevation = 2.dp,
+                        ) {
+                            Column {
+                                uiState.placeSuggestions.forEachIndexed { idx, place ->
+                                    if (idx > 0) HorizontalDivider(color = WaySyncColors.Border)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectSuggestion(place) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = WaySyncColors.SecondaryText, modifier = Modifier.size(16.dp))
+                                        Text(place.name, style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.Text)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

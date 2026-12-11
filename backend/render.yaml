@@ -14,7 +14,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: ROUTING_PROVIDER
-        value: fallback
+        value: osrm
       - key: GOOGLE_ROUTES_API_KEY
         sync: false
       - key: ORS_API_KEY

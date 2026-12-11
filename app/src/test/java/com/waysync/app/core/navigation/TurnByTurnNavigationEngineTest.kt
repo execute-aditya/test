@@ -138,8 +138,14 @@ class TurnByTurnNavigationEngineTest {
             val engine = TurnByTurnNavigationEngine(TripSession(), spyingRepo, speaker, scope)
             engine.startNavigation(sampleTrip(), "u-1")
 
-            // Move ~500 m off the polyline -> triggers off-route + getRouteOptions reroute
+            // 1st fix > 65 m off polyline should not trigger reroute yet
             engine.onLocationUpdate(GeoPoint(18.995, 73.110))
+            delay(30)
+            assertEquals(0, rerouteCalls)
+            assertFalse(engine.state.value.isOffRoute)
+
+            // 2nd consecutive fix > 65 m triggers reroute
+            engine.onLocationUpdate(GeoPoint(18.996, 73.111))
             delay(50)
 
             assertEquals(1, rerouteCalls)

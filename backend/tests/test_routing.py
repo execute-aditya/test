@@ -127,3 +127,58 @@ async def test_provider_deadline_falls_back_without_retry(monkeypatch, provider_
     assert calls == 1
     assert len(routes) >= 2
     assert all(route.provider == "fallback" for route in routes)
+
+
+async def test_osrm_provider_parses_road_snapped_alternatives_and_falls_back(monkeypatch):
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "routes": [
+                    {
+                        "distance": 12450,
+                        "duration": 960,
+                        "geometry": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                        "legs": [
+                            {
+                                "steps": [
+                                    {
+                                        "name": "NH 48",
+                                        "distance": 6200,
+                                        "duration": 480,
+                                        "maneuver": {"type": "depart", "modifier": "straight", "location": [73.11, 18.99]},
+                                    },
+                                    {
+                                        "name": "Tiger Point Rd",
+                                        "distance": 6250,
+                                        "duration": 480,
+                                        "maneuver": {"type": "turn", "modifier": "left", "location": [73.24, 18.84]},
+                                    },
+                                ]
+                            }
+                        ],
+                    }
+                ]
+            }
+
+    async def fake_get(self, url, **kwargs):
+        assert "router.project-osrm.org/route/v1/" in url
+        return FakeResp()
+
+    monkeypatch.setattr(AsyncClient, "get", fake_get)
+    osrm = providers.OSRMProvider(providers.FallbackRoutingProvider())
+    routes = await osrm.get_routes(GeoCoord(18.99, 73.11), GeoCoord(18.69, 73.37), "MOTORCYCLE")
+    assert len(routes) == 1
+    assert routes[0].provider == "osrm"
+    assert routes[0].steps[0].maneuver == "DEPART"
+    assert routes[0].steps[1].maneuver == "TURN_LEFT"
+    assert "Tiger Point Rd" in routes[0].steps[1].instruction
+
+    async def fail_get(self, url, **kwargs):
+        raise RuntimeError("OSRM offline")
+
+    monkeypatch.setattr(AsyncClient, "get", fail_get)
+    fb_routes = await osrm.get_routes(GeoCoord(18.99, 73.11), GeoCoord(18.69, 73.37), "MOTORCYCLE")
+    assert all(r.provider == "fallback" for r in fb_routes)

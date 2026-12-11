@@ -75,6 +75,7 @@ fun LiveMapScreen(
     onToggleNavMute: () -> Unit = {},
     onToggleSimulation: (Trip) -> Unit = {},
     onLocationGranted: () -> Unit = {},
+    onDropSyncPoint: (String, com.waysync.app.core.model.GeoPoint) -> Unit = { _, _ -> },
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -100,6 +101,7 @@ fun LiveMapScreen(
     val context = LocalContext.current
     var selectedMember by remember { mutableStateOf<TripMember?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    var followUser by remember { mutableStateOf(true) }
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -158,8 +160,11 @@ fun LiveMapScreen(
             onSyncPointClick = { onOpenSyncPointStatus(trip.id) },
             onDestinationClick = { onOpenRouteOptions(trip.id) },
             isNavigating = navState.isNavigating,
-            userLocation = navState.userLocation,
+            userLocation = navState.userLocation ?: me?.position,
             userBearingDeg = navState.userBearingDeg,
+            followUser = followUser,
+            onUserMapDrag = { followUser = false },
+            onMapLongClick = { point -> onDropSyncPoint(trip.id, point) },
         )
 
         Column(
@@ -407,13 +412,20 @@ fun LiveMapScreen(
             Surface(
                 modifier = Modifier.size(48.dp),
                 shape = CircleShape,
-                color = WaySyncColors.Surface,
-                border = BorderStroke(1.dp, WaySyncColors.Border),
+                color = if (followUser) WaySyncColors.PrimaryTint else WaySyncColors.Surface,
+                border = BorderStroke(1.dp, if (followUser) WaySyncColors.Primary else WaySyncColors.Border),
                 shadowElevation = 2.dp,
-                onClick = onRecenter,
+                onClick = {
+                    followUser = true
+                    onRecenter()
+                },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MyLocation, contentDescription = "Recenter map", tint = WaySyncColors.Text)
+                    Icon(
+                        Icons.Rounded.MyLocation,
+                        contentDescription = "Recenter map",
+                        tint = if (followUser) WaySyncColors.Primary else WaySyncColors.Text,
+                    )
                 }
             }
             Surface(
@@ -573,7 +585,10 @@ fun LiveMapScreen(
                         text = "Navigate",
                         icon = Icons.Rounded.Navigation,
                         modifier = Modifier.weight(1f),
-                        onClick = { onStartNavigation(trip) },
+                        onClick = {
+                            followUser = true
+                            onStartNavigation(trip)
+                        },
                     )
                     Surface(
                         modifier = Modifier.size(48.dp),
