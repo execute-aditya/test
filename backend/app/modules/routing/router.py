@@ -6,8 +6,8 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.tables import Route, Trip, TripMember, User
 from app.modules.routing.cache import route_cache
-from app.modules.routing.provider import GeoCoord
-from app.modules.routing.providers import build_routing_provider
+from app.modules.routing.provider import GeoCoord, RouteCandidate, decode_polyline
+from app.modules.routing.providers import _build_synthetic_steps, build_routing_provider
 from app.modules.routing.schemas import RouteOptionResponse, RouteStepResponse, SelectRouteRequest
 from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
 from app.modules.trips.schemas import TripResponse
@@ -46,9 +46,41 @@ async def get_route_options(
     cache_key = route_cache.make_key(origin, destination, chosen_mode, avoid_tolls)
     cached = await route_cache.get(cache_key, settings)
     if cached is None:
-        provider = build_routing_provider(settings)
-        cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
-        await route_cache.set(cache_key, cached, settings)
+        existing_rows = (
+            await db.execute(
+                select(Route).where(
+                    Route.trip_id == trip.id,
+                    Route.user_id == current_user.id,
+                    Route.mode == chosen_mode,
+                )
+            )
+        ).scalars().all()
+        if existing_rows:
+            cached = [
+                RouteCandidate(
+                    id=r.id,
+                    name=f"{chosen_mode.title()} route",
+                    mode=r.mode,
+                    provider=r.provider,
+                    polyline=r.polyline,
+                    distance_m=r.distance_m,
+                    duration_s=r.duration_s,
+                    has_tolls=False,
+                    steps=_build_synthetic_steps(
+                        decode_polyline(r.polyline),
+                        r.distance_m,
+                        r.duration_s,
+                        f"{chosen_mode.title()} route",
+                        r.mode,
+                    ),
+                )
+                for r in existing_rows
+            ]
+            await route_cache.set(cache_key, cached, settings)
+        else:
+            provider = build_routing_provider(settings)
+            cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
+            await route_cache.set(cache_key, cached, settings)
 
     return [
         RouteOptionResponse(

@@ -95,7 +95,7 @@ class AuthViewModel @Inject constructor(
                     state.update { it.copy(error = AuthError.PHONE) }
                     return@launch
                 }
-            state.update { it.copy(code = if (resend) "" else "4271", secondsLeft = 24, error = null) }
+            state.update { it.copy(code = "", secondsLeft = 24, error = null) }
             if (!resend) steps.send(AuthStep.OTP)
             repeat(24) {
                 delay(1000)

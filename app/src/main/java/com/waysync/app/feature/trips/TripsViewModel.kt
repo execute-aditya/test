@@ -97,6 +97,7 @@ class TripsViewModel @Inject constructor(
                     scheduledAt = current.scheduledAt,
                 )
             }.onSuccess { created ->
+                preloadRouteOptions(created.id, current.mode)
                 routeReady.send(created.id)
             }.onFailure { err ->
                 draft.update { it.copy(error = err.message ?: "Could not create trip.") }
@@ -110,6 +111,16 @@ class TripsViewModel @Inject constructor(
                 tripRepo.joinTrip(tripId, mode)
                 tripRepo.getRouteOptions(tripId, mode, avoidTolls = false)
             }
+        }
+    }
+
+    fun preloadRouteOptions(tripId: String, mode: TravelMode? = null) {
+        val chosenMode = mode ?: tripRepo.trips.value.firstOrNull { it.id == tripId }
+            ?.members?.firstOrNull { it.user.id == currentUserId }?.mode
+            ?: auth.currentUser.value?.defaultMode
+            ?: TravelMode.MOTORCYCLE
+        viewModelScope.launch {
+            runCatching { tripRepo.getRouteOptions(tripId, chosenMode, avoidTolls = false) }
         }
     }
 

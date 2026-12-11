@@ -55,9 +55,9 @@ class AuthViewModelTest {
         vm.sendOtp()
         advanceUntilIdle()
         assertEquals(AuthStep.OTP, vm.navigation.first())
-        assertEquals("4271", vm.uiState.value.code)
+        assertEquals("", vm.uiState.value.code)
 
-        vm.editCode("427199")
+        vm.editCode("123456")
         vm.verify()
         advanceUntilIdle()
         assertEquals(AuthStep.PROFILE, vm.navigation.first())

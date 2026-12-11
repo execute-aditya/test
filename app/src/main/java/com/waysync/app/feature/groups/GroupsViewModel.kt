@@ -173,6 +173,12 @@ class GroupsViewModel @Inject constructor(
         }
     }
 
+    fun refreshGroups() {
+        viewModelScope.launch {
+            runCatching { groupRepo.refreshGroups() }
+        }
+    }
+
     fun leaveGroup(groupId: String, onLeft: () -> Unit) {
         viewModelScope.launch {
             runCatching { groupRepo.leaveGroup(groupId) }

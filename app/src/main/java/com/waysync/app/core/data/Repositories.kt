@@ -16,6 +16,7 @@ interface AuthRepository {
 
 interface GroupRepository {
     val groups: StateFlow<List<Group>>
+    suspend fun refreshGroups() {}
     suspend fun createGroup(name: String, description: String, expiresAt: Instant? = null): Group
     suspend fun joinGroup(inviteCode: String): Group
     suspend fun leaveGroup(groupId: String)

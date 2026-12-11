@@ -46,7 +46,7 @@ class WaySyncFlowUiTest {
             compose.onAllNodesWithText("Enter the 6-digit code").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Enter the 6-digit code").assertIsDisplayed()
-        compose.onNodeWithContentDescription("6-digit verification code").performTextReplacement("427199")
+        compose.onNodeWithContentDescription("6-digit verification code").performTextReplacement("123456")
         compose.onNodeWithText("Verify").performClick()
 
         compose.waitUntil(timeoutMillis = 5_000) {

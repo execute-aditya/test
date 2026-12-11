@@ -56,7 +56,7 @@ class NetworkGroupRepository(
         }
     }
 
-    suspend fun refreshGroups() {
+    override suspend fun refreshGroups() {
         if (tokenStorage.accessToken().isNullOrBlank()) {
             groupList.value = emptyList()
             return

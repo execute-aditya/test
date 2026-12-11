@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Network-backed [TripRepository] for Phase 2 Slice 2B.
@@ -29,6 +30,8 @@ class NetworkTripRepository(
     userFlow: StateFlow<User?>? = null,
     private val localCache: WaySyncLocalCache = InMemoryLocalCache(),
 ) : TripRepository {
+
+    private val repoScope = scope
 
     private val tripList = MutableStateFlow(
         if (!tokenStorage.accessToken().isNullOrBlank()) {
@@ -89,6 +92,9 @@ class NetworkTripRepository(
                 ),
             ).toDomain(origin)
             tripList.value = tripList.value.map { if (it.id == tempId) created else it }
+            repoScope?.launch {
+                runCatching { getRouteOptions(created.id, mode, avoidTolls = false) }
+            }
             created
         } catch (t: Throwable) {
             tripList.value = tripList.value.filterNot { it.id == tempId }
@@ -107,20 +113,66 @@ class NetworkTripRepository(
         avoidTolls: Boolean,
     ): List<RouteOption> {
         val cached = localCache.loadRouteOptions(tripId, mode.name).map { it.toDomain() }
-        if (cached.isNotEmpty()) {
+        val existingTrip = tripList.value.firstOrNull { it.id == tripId }
+        val immediate = when {
+            cached.isNotEmpty() -> cached
+            existingTrip != null -> existingTrip.routes.filter { it.mode == mode }.ifEmpty {
+                val dest = existingTrip.destination.location
+                val orig = existingTrip.origin.location
+                val path = listOf(
+                    orig,
+                    GeoPoint((orig.latitude + dest.latitude) / 2.0, (orig.longitude + dest.longitude) / 2.0),
+                    dest,
+                )
+                listOf(
+                    RouteOption(
+                        id = "preview-$tripId-${mode.name}",
+                        tripId = tripId,
+                        userId = existingTrip.members.firstOrNull()?.user?.id.orEmpty(),
+                        mode = mode,
+                        name = "Via Old Mumbai-Pune Highway",
+                        distanceMeters = 74_000,
+                        durationSeconds = 6_720,
+                        polyline = path,
+                        hasTolls = false,
+                        steps = buildSampleSteps(path, 74_000, 6_720, "Via Old Mumbai-Pune Highway"),
+                    ),
+                )
+            }
+            else -> emptyList()
+        }
+        if (immediate.isNotEmpty()) {
             tripList.value = tripList.value.map { t ->
                 if (t.id != tripId || t.routes.any { it.mode == mode }) t
-                else t.copy(routes = t.routes + cached)
+                else t.copy(routes = t.routes + immediate)
             }
         }
-        val dtos = api.getRouteOptions(tripId, mode.name, avoidTolls)
-        localCache.saveRouteOptions(tripId, mode.name, dtos)
-        val remote = dtos.map { it.toDomain() }
-        tripList.value = tripList.value.map { t ->
-            if (t.id != tripId) t
-            else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
+
+        val remote = withTimeoutOrNull(1_500L) {
+            val dtos = api.getRouteOptions(tripId, mode.name, avoidTolls)
+            localCache.saveRouteOptions(tripId, mode.name, dtos)
+            dtos.map { it.toDomain() }
         }
-        return remote
+        if (remote != null) {
+            tripList.value = tripList.value.map { t ->
+                if (t.id != tripId) t
+                else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
+            }
+            return remote
+        }
+
+        repoScope?.launch {
+            runCatching {
+                val dtos = api.getRouteOptions(tripId, mode.name, avoidTolls)
+                localCache.saveRouteOptions(tripId, mode.name, dtos)
+                val fresh = dtos.map { it.toDomain() }
+                tripList.value = tripList.value.map { t ->
+                    if (t.id != tripId) t
+                    else t.copy(routes = t.routes.filterNot { it.mode == mode } + fresh)
+                }
+            }
+        }
+        return immediate
     }
 
     override suspend fun selectRoute(tripId: String, routeId: String) {

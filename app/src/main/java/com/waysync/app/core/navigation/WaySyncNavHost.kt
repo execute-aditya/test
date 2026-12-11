@@ -286,6 +286,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onFilterChange = vm::setFilter,
                         onGroupClick = { group -> navController.navigate(GroupDetails(group.id)) },
                         onNewGroupClick = { navController.navigate(AddGroup(AddGroupTab.CREATE.name)) },
+                        onRefresh = vm::refreshGroups,
                         modifier = Modifier.statusBarsPadding(),
                     )
                 }
@@ -337,6 +338,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onLeaveGroup = { gid ->
                             vm.leaveGroup(gid) { navController.popBackStack() }
                         },
+                        onRefresh = vm::refreshGroups,
                     )
                 }
 
@@ -373,6 +375,9 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     val args = entry.toRoute<RouteOptions>()
                     val vm: TripsViewModel = hiltViewModel()
                     val trips by vm.trips.collectAsStateWithLifecycle()
+                    LaunchedEffect(args.tripId) {
+                        vm.preloadRouteOptions(args.tripId)
+                    }
                     RouteOptionsScreen(
                         trip = trips.firstOrNull { it.id == args.tripId },
                         currentUserId = vm.currentUserId,

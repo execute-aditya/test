@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.waysync.app.core.designsystem.*
 import com.waysync.app.core.model.Group
 import com.waysync.app.core.model.GroupRole
@@ -26,6 +27,7 @@ import com.waysync.app.core.model.SharingState
 import com.waysync.app.core.model.Trip
 import com.waysync.app.core.model.TripStatus
 import java.time.Instant
+import kotlinx.coroutines.delay
 
 @Composable
 fun GroupDetailsScreen(
@@ -39,7 +41,18 @@ fun GroupDetailsScreen(
     onOpenTripSummary: (String) -> Unit,
     onChangeRole: (String, String, GroupRole) -> Unit,
     onLeaveGroup: (String) -> Unit,
+    onRefresh: () -> Unit = {},
 ) {
+    LifecycleResumeEffect(Unit) {
+        onRefresh()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(4_000L)
+            onRefresh()
+        }
+    }
     if (group == null) {
         Surface(color = WaySyncColors.Background) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {

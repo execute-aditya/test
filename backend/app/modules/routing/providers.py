@@ -1,3 +1,4 @@
+import asyncio
 import math
 from uuid import uuid4
 import httpx
@@ -107,6 +108,27 @@ def _interpolate_waypoints(origin: GeoCoord, mid: GeoCoord, destination: GeoCoor
 class FallbackRoutingProvider(RoutingProvider):
     """Deterministic multi-route generator calibrated per travel mode."""
 
+    async def _build_candidate(
+        self,
+        name: str,
+        mode: str,
+        pts: list[GeoCoord],
+        dist_m: int,
+        dur_s: int,
+        has_tolls: bool,
+    ) -> RouteCandidate:
+        return RouteCandidate(
+            id=f"rt-{uuid4().hex[:8]}",
+            name=name,
+            mode=mode,
+            provider="fallback",
+            polyline=encode_polyline(pts),
+            distance_m=dist_m,
+            duration_s=dur_s,
+            has_tolls=has_tolls,
+            steps=_build_synthetic_steps(pts, dist_m, dur_s, name, mode),
+        )
+
     async def get_routes(
         self,
         origin: GeoCoord,
@@ -123,61 +145,26 @@ class FallbackRoutingProvider(RoutingProvider):
         direct_dist = int(straight_m * 1.18)
         direct_dur = max(300, int(direct_dist / speed))
         direct_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat, mid_lng), destination)
-        direct_poly = encode_polyline(direct_pts)
 
         scenic_dist = int(straight_m * 1.32)
         scenic_dur = max(360, int(scenic_dist / (speed * 0.94)))
         scenic_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination)
-        scenic_poly = encode_polyline(scenic_pts)
+        scenic_name = "Via Khopoli bypass" if m != "WALKING" else "Scenic trail"
 
-        candidates = [
-            RouteCandidate(
-                id=f"rt-{uuid4().hex[:8]}",
-                name="Via Old Mumbai-Pune Highway",
-                mode=m,
-                provider="fallback",
-                polyline=direct_poly,
-                distance_m=direct_dist,
-                duration_s=direct_dur,
-                has_tolls=False,
-                steps=_build_synthetic_steps(direct_pts, direct_dist, direct_dur, "Via Old Mumbai-Pune Highway", m),
-            )
+        tasks = [
+            self._build_candidate("Via Old Mumbai-Pune Highway", m, direct_pts, direct_dist, direct_dur, False),
         ]
-
         if m == "CAR" and not avoid_tolls:
             toll_dist = int(straight_m * 1.24)
             toll_dur = max(280, int(toll_dist / (speed * 1.12)))
             toll_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat - 0.018, mid_lng - 0.015), destination)
-            toll_poly = encode_polyline(toll_pts)
-            candidates.append(
-                RouteCandidate(
-                    id=f"rt-{uuid4().hex[:8]}",
-                    name="Via Expressway",
-                    mode=m,
-                    provider="fallback",
-                    polyline=toll_poly,
-                    distance_m=toll_dist,
-                    duration_s=toll_dur,
-                    has_tolls=True,
-                    steps=_build_synthetic_steps(toll_pts, toll_dist, toll_dur, "Via Expressway", m),
-                )
+            tasks.append(
+                self._build_candidate("Via Expressway", m, toll_pts, toll_dist, toll_dur, True),
             )
-
-        scenic_name = "Via Khopoli bypass" if m != "WALKING" else "Scenic trail"
-        candidates.append(
-            RouteCandidate(
-                id=f"rt-{uuid4().hex[:8]}",
-                name=scenic_name,
-                mode=m,
-                provider="fallback",
-                polyline=scenic_poly,
-                distance_m=scenic_dist,
-                duration_s=scenic_dur,
-                has_tolls=False,
-                steps=_build_synthetic_steps(scenic_pts, scenic_dist, scenic_dur, scenic_name, m),
-            )
+        tasks.append(
+            self._build_candidate(scenic_name, m, scenic_pts, scenic_dist, scenic_dur, False),
         )
-        return candidates
+        return list(await asyncio.gather(*tasks))
 
     async def get_eta(self, origin: GeoCoord, destination: GeoCoord, mode: str) -> EtaResult:
         routes = await self.get_routes(origin, destination, mode, avoid_tolls=False)
@@ -251,7 +238,7 @@ class GoogleRoutesProvider(RoutingProvider):
                 "routes.legs.steps.staticDuration,routes.legs.steps.startLocation,routes.legs.steps.endLocation"
             ),
         }
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=2.5) as client:
             resp = await client.post(
                 "https://routes.googleapis.com/directions/v2:computeRoutes",
                 json=body,
@@ -357,7 +344,7 @@ class OpenRouteServiceProvider(RoutingProvider):
             body["options"] = {"avoid_features": ["tollways"]}
 
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=2.5) as client:
                 resp = await client.post(
                     f"https://api.openrouteservice.org/v2/directions/{profile}/json",
                     json=body,
