@@ -69,6 +69,7 @@ class NetworkSafetyRepository(
             } else {
                 val merged = if (prior != null) {
                     event.copy(
+                        deliveredTo = event.deliveredTo.ifEmpty { prior.deliveredTo },
                         responders = event.responders.ifEmpty { prior.responders },
                         responderName = event.responderName ?: prior.responderName,
                         acknowledgedBy = event.acknowledgedBy ?: prior.acknowledgedBy,
@@ -85,7 +86,13 @@ class NetworkSafetyRepository(
             ?: trip?.members?.firstOrNull { it.position != null }?.position
             ?: trip?.origin?.location
         val body = SosTriggerRequestDto(point?.latitude, point?.longitude)
-        return api.triggerSos(tripId, body).toDomain().also(::mergeAlert)
+        val created = api.triggerSos(tripId, body).toDomain()
+        val deliveredMemberIds = trip?.members
+            ?.map { it.user.id }
+            ?.filter { it.isNotBlank() && it != created.userId }
+            ?.toSet()
+            .orEmpty()
+        return created.copy(deliveredTo = deliveredMemberIds).also(::mergeAlert)
     }
 
     override suspend fun acknowledgeSos(eventId: String) {

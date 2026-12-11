@@ -77,7 +77,11 @@ internal fun TripMemberDto.toDomain(): TripMember {
     )
 }
 
-internal fun TripDto.toDomain(origin: Place = Place("Panvel", GeoPoint(18.990, 73.110))): Trip {
+internal fun TripDto.toDomain(origin: Place? = null): Trip {
+    val resolvedOrigin = origin ?: Place(
+        name = originName?.takeIf(String::isNotBlank) ?: "Current Location",
+        location = if (originLat != null && originLng != null) GeoPoint(originLat, originLng) else GeoPoint(0.0, 0.0),
+    )
     val tripStatus = runCatching { TripStatus.valueOf(status.uppercase()) }.getOrDefault(TripStatus.PLANNED)
     val start = startedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
     val end = endedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
@@ -86,7 +90,7 @@ internal fun TripDto.toDomain(origin: Place = Place("Panvel", GeoPoint(18.990, 7
         groupId = groupId,
         name = name,
         activityLabel = activityLabel,
-        origin = origin,
+        origin = resolvedOrigin,
         destination = Place(destName, GeoPoint(destLat, destLng)),
         status = tripStatus,
         members = members.map { member ->

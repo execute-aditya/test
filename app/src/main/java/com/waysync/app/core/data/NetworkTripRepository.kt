@@ -92,6 +92,9 @@ class NetworkTripRepository(
                 body = CreateTripRequestDto(
                     name = name.trim(),
                     activityLabel = activityLabel,
+                    originLat = origin.location.latitude,
+                    originLng = origin.location.longitude,
+                    originName = origin.name.trim().ifBlank { "Current Location" },
                     destLat = destination.location.latitude,
                     destLng = destination.location.longitude,
                     destName = destination.name.trim(),
@@ -176,10 +179,19 @@ class NetworkTripRepository(
             val cached = localCache.loadRouteOptions(tripId, cacheKey).map { it.toDomain() }
             if (cached.isNotEmpty()) publishRoutes(key, load, cached)
 
+            val originPt = tripList.value.firstOrNull { it.id == tripId }
+                ?.origin?.location
+                ?.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }
             // Only the wait expires. Keep the original call alive for the final StateFlow update.
             val request = async {
                 try {
-                    api.getRouteOptions(tripId, mode.name, load.avoidTolls)
+                    api.getRouteOptions(
+                        tripId = tripId,
+                        mode = mode.name,
+                        avoidTolls = load.avoidTolls,
+                        originLat = originPt?.latitude,
+                        originLng = originPt?.longitude,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

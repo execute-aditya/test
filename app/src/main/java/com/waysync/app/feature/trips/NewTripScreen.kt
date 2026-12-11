@@ -517,7 +517,7 @@ fun NewTripScreen(
                 ) {
                     val waitingForGps = uiState.originName == "Current Location" && uiState.originLocation == null
                     WaySyncPrimaryButton(
-                        text = if (waitingForGps) "Acquiring GPS lock..." else "See route options",
+                        text = if (waitingForGps) "Acquiring live GPS..." else "See route options",
                         enabled = !waitingForGps,
                         onClick = onSeeRouteOptions,
                     )

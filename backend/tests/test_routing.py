@@ -46,6 +46,8 @@ async def test_route_options_modes_tolls_cache_and_selection(client: AsyncClient
             headers=headers,
             json={
                 "name": "Lonavala Sunday Run",
+                "origin_lat": 18.990,
+                "origin_lng": 73.110,
                 "dest_lat": 18.694,
                 "dest_lng": 73.376,
                 "dest_name": "Tiger Point, Lonavala",

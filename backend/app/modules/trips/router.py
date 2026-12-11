@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.tables import Group, GroupMember, Trip, TripMember, User
+from app.models.tables import Group, GroupMember, Trip, TripEvent, TripMember, User
 from app.modules.auth.schemas import UserResponse
 from app.modules.locations.store import location_store
 from app.models.tables import Route, SyncPoint, SyncPointArrival
@@ -45,12 +45,26 @@ async def _load_trips_responses(db: AsyncSession, trips: list[Trip]) -> list[Tri
                 joined_at=tm.joined_at,
             )
         )
+    origin_rows = (
+        await db.execute(
+            select(TripEvent).where(
+                TripEvent.trip_id.in_(trip_ids),
+                TripEvent.type == "trip_origin",
+            )
+        )
+    ).scalars().all()
+    origins_by_trip: dict[str, dict] = {
+        ev.trip_id: (ev.payload or {}) for ev in origin_rows
+    }
     return [
         TripResponse(
             id=t.id,
             group_id=t.group_id,
             name=t.name,
             activity_label=t.activity_label,
+            origin_lat=origins_by_trip.get(t.id, {}).get("origin_lat"),
+            origin_lng=origins_by_trip.get(t.id, {}).get("origin_lng"),
+            origin_name=origins_by_trip.get(t.id, {}).get("origin_name"),
             dest_lat=t.dest_lat,
             dest_lng=t.dest_lng,
             dest_name=t.dest_name,
@@ -147,6 +161,18 @@ async def create_trip(
     if mode not in VALID_MODES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid travel mode")
 
+    if (
+        body.origin_lat is None
+        or body.origin_lng is None
+        or (body.origin_lat == 0.0 and body.origin_lng == 0.0)
+        or not (-90.0 <= body.origin_lat <= 90.0)
+        or not (-180.0 <= body.origin_lng <= 180.0)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Valid non-zero origin_lat and origin_lng are required",
+        )
+
     trip = Trip(
         group_id=group_id,
         name=body.name.strip(),
@@ -158,6 +184,19 @@ async def create_trip(
     )
     db.add(trip)
     await db.flush()
+
+    db.add(
+        TripEvent(
+            trip_id=trip.id,
+            user_id=current_user.id,
+            type="trip_origin",
+            payload={
+                "origin_lat": body.origin_lat,
+                "origin_lng": body.origin_lng,
+                "origin_name": body.origin_name.strip() or "Current Location",
+            },
+        )
+    )
 
     db.add(
         TripMember(

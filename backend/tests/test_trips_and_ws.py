@@ -53,12 +53,29 @@ def test_trip_lifecycle_and_two_client_websocket_broadcast():
             ).json()
             client.post(f"/v1/invites/{group['invite_code']}/join", headers=rider_headers)
 
+            missing_origin = client.post(
+                f"/v1/groups/{group['id']}/trips",
+                headers=lead_headers,
+                json={
+                    "name": "Invalid Trip",
+                    "origin_lat": 0.0,
+                    "origin_lng": 0.0,
+                    "dest_lat": 18.694,
+                    "dest_lng": 73.376,
+                    "dest_name": "Tiger Point, Lonavala",
+                    "travel_mode": "MOTORCYCLE",
+                },
+            )
+            assert missing_origin.status_code == 422
+
             created_trip = client.post(
                 f"/v1/groups/{group['id']}/trips",
                 headers=lead_headers,
                 json={
                     "name": "Lonavala Sunday Run",
                     "activity_label": "Motorcycle ride",
+                    "origin_lat": 18.990,
+                    "origin_lng": 73.110,
                     "dest_lat": 18.694,
                     "dest_lng": 73.376,
                     "dest_name": "Tiger Point, Lonavala",

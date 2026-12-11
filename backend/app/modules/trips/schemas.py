@@ -7,6 +7,9 @@ from app.modules.trips.sync_schemas import SyncPointResponse
 class CreateTripRequest(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     activity_label: str = Field(default="Ride", max_length=64)
+    origin_lat: float | None = None
+    origin_lng: float | None = None
+    origin_name: str = Field(default="Current Location", max_length=200)
     dest_lat: float
     dest_lng: float
     dest_name: str = Field(min_length=1, max_length=200)
@@ -36,6 +39,9 @@ class TripResponse(BaseModel):
     group_id: str
     name: str
     activity_label: str
+    origin_lat: float | None = None
+    origin_lng: float | None = None
+    origin_name: str | None = None
     dest_lat: float
     dest_lng: float
     dest_name: str

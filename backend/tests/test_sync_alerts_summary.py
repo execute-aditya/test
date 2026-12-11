@@ -68,6 +68,8 @@ def test_sync_point_geofence_separation_sos_and_summary(tmp_path):
                 headers=lead_headers,
                 json={
                     "name": "Lonavala Sunday Run",
+                    "origin_lat": 18.990,
+                    "origin_lng": 73.110,
                     "dest_lat": 18.694,
                     "dest_lng": 73.376,
                     "dest_name": "Tiger Point",

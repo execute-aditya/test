@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.tables import Route, Trip, TripMember, User
+from app.models.tables import Route, Trip, TripEvent, TripMember, User
 from app.modules.routing.cache import route_cache
 from app.modules.routing.provider import GeoCoord, RouteCandidate, decode_polyline
 from app.modules.routing.providers import _build_synthetic_steps, build_routing_provider
@@ -21,8 +21,8 @@ async def get_route_options(
     trip_id: str,
     mode: str | None = Query(default=None),
     avoid_tolls: bool = Query(default=False),
-    origin_lat: float = Query(default=18.990),
-    origin_lng: float = Query(default=73.110),
+    origin_lat: float | None = Query(default=None),
+    origin_lng: float | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -38,6 +38,27 @@ async def get_route_options(
     chosen_mode = (mode or current_user.default_mode).upper()
     if chosen_mode not in VALID_MODES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid travel mode")
+
+    if origin_lat is None or origin_lng is None:
+        origin_ev = (
+            await db.execute(
+                select(TripEvent).where(
+                    TripEvent.trip_id == trip.id,
+                    TripEvent.type == "trip_origin",
+                )
+            )
+        ).scalar_one_or_none()
+        payload = (origin_ev.payload or {}) if origin_ev else {}
+        if origin_lat is None:
+            origin_lat = payload.get("origin_lat")
+        if origin_lng is None:
+            origin_lng = payload.get("origin_lng")
+
+    if origin_lat is None or origin_lng is None or (origin_lat == 0.0 and origin_lng == 0.0):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Valid non-zero origin_lat and origin_lng are required",
+        )
 
     origin = GeoCoord(lat=origin_lat, lng=origin_lng)
     destination = GeoCoord(lat=trip.dest_lat, lng=trip.dest_lng)

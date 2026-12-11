@@ -31,13 +31,26 @@ fun SosSentScreen(
 ) {
     var resentNote by remember { mutableStateOf(false) }
 
-    val deliveredNames = remember(event, trip) {
-        if (event == null || trip == null) emptyList()
-        else trip.members.filter { it.user.id in event.deliveredTo }.map { it.user.name }
+    val responderNames = remember(event) {
+        if (event == null) emptySet()
+        else (event.responders + listOfNotNull(event.responderName))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }
-    val pendingNames = remember(event, trip) {
+    val deliveredNames = remember(event, trip, responderNames) {
         if (event == null || trip == null) emptyList()
-        else trip.members.filter { it.user.id != event.userId && it.user.id !in event.deliveredTo }.map { it.user.name }
+        else trip.members
+            .filter { it.user.id != event.userId && (it.user.id in event.deliveredTo || event.id.isNotBlank()) }
+            .map { it.user.name }
+            .filter { it !in responderNames }
+    }
+    val pendingNames = remember(event, trip, responderNames) {
+        if (event == null || trip == null || event.id.isNotBlank()) emptyList()
+        else trip.members
+            .filter { it.user.id != event.userId && it.user.id !in event.deliveredTo }
+            .map { it.user.name }
+            .filter { it !in responderNames }
     }
 
     Surface(color = WaySyncColors.Surface) {
@@ -109,7 +122,11 @@ fun SosSentScreen(
                     border = BorderStroke(1.dp, WaySyncColors.Border),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (responderNames.isNotEmpty()) {
+                            DeliveryCheckRow("${responderNames.joinToString(", ")} — On the way")
+                        }
                         if (deliveredNames.isNotEmpty()) {
+                            if (responderNames.isNotEmpty()) HorizontalDivider(color = WaySyncColors.Border)
                             DeliveryCheckRow("Delivered to ${deliveredNames.joinToString(", ")}")
                         }
                         if (pendingNames.isNotEmpty()) {
