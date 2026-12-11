@@ -56,7 +56,9 @@ import com.waysync.app.core.model.GeoPoint
 import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.RouteOption
 import com.waysync.app.core.model.SyncPoint
+import com.waysync.app.core.model.TrafficLevel
 import com.waysync.app.core.model.TripMember
+import com.waysync.app.core.navigation.NavigationMath
 import com.waysync.app.R
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -84,9 +86,11 @@ import org.maplibre.geojson.Point
 
 private const val OPENFREEMAP_LIBERTY_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 private const val SRC_ROUTES = "waysync-routes-src"
+private const val SRC_TRAFFIC = "waysync-traffic-src"
 private const val SRC_MARKERS = "waysync-markers-src"
 private const val LYR_ROUTE_CASING = "waysync-route-casing"
 private const val LYR_ROUTE_LINE = "waysync-route-line"
+private const val LYR_TRAFFIC_LINE = "waysync-traffic-line"
 private const val LYR_MARKERS = "waysync-markers-circle"
 private const val LYR_MARKER_LABELS = "waysync-markers-label"
 
@@ -122,6 +126,8 @@ fun WaySyncStylizedMap(
     followUser: Boolean = false,
     onUserMapDrag: () -> Unit = {},
     onMapLongClick: ((GeoPoint) -> Unit)? = null,
+    showTrafficOverlay: Boolean = true,
+    focusPoint: GeoPoint? = null,
 ) {
     val context = LocalContext.current
     val mapLibreAvailable = remember(context) {
@@ -144,6 +150,8 @@ fun WaySyncStylizedMap(
             followUser = followUser,
             onUserMapDrag = onUserMapDrag,
             onMapLongClick = onMapLongClick,
+            showTrafficOverlay = showTrafficOverlay,
+            focusPoint = focusPoint,
         )
     } else {
         StylizedVectorMap(
@@ -178,6 +186,8 @@ private fun MapLibreOpenFreeMapSurface(
     followUser: Boolean = false,
     onUserMapDrag: () -> Unit = {},
     onMapLongClick: ((GeoPoint) -> Unit)? = null,
+    showTrafficOverlay: Boolean = true,
+    focusPoint: GeoPoint? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -243,6 +253,16 @@ private fun MapLibreOpenFreeMapSurface(
                 true
             }
             map.addOnMapClickListener { latLng ->
+                val screenPt = map.projection.toScreenLocation(latLng)
+                val rendered = map.queryRenderedFeatures(screenPt, LYR_MARKERS)
+                val hitMemberId = rendered.firstOrNull()?.getStringProperty("member_id")
+                if (!hitMemberId.isNullOrBlank()) {
+                    val m = latestMembers.firstOrNull { it.user.id == hitMemberId }
+                    if (m != null) {
+                        latestOnMemberClick(m)
+                        return@addOnMapClickListener true
+                    }
+                }
                 val thresholdDeg = 0.004
                 val sp = latestSyncPoint
                 if (sp != null &&
@@ -291,11 +311,20 @@ private fun MapLibreOpenFreeMapSurface(
         }
     }
 
-    LaunchedEffect(styleLoaded, routes, members, destination, syncPoint, userLocation) {
+    LaunchedEffect(styleLoaded, routes, members, destination, syncPoint, userLocation, showTrafficOverlay) {
         val map = mapRef ?: return@LaunchedEffect
         val style = map.style ?: return@LaunchedEffect
         if (!styleLoaded) return@LaunchedEffect
-        updateOverlaySources(style, routes, members, destination, syncPoint, userLocation)
+        updateOverlaySources(style, routes, members, destination, syncPoint, userLocation, showTrafficOverlay)
+    }
+
+    LaunchedEffect(styleLoaded, focusPoint) {
+        val map = mapRef ?: return@LaunchedEffect
+        if (!styleLoaded || focusPoint == null) return@LaunchedEffect
+        map.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(LatLng(focusPoint.latitude, focusPoint.longitude), 15.8),
+            500,
+        )
     }
 
     LaunchedEffect(styleLoaded, followUser, isNavigating, userLocation, userBearingDeg) {
@@ -348,6 +377,9 @@ private fun ensureOverlayLayers(style: Style) {
     if (style.getSource(SRC_ROUTES) == null) {
         style.addSource(GeoJsonSource(SRC_ROUTES))
     }
+    if (style.getSource(SRC_TRAFFIC) == null) {
+        style.addSource(GeoJsonSource(SRC_TRAFFIC))
+    }
     if (style.getSource(SRC_MARKERS) == null) {
         style.addSource(GeoJsonSource(SRC_MARKERS))
     }
@@ -364,6 +396,16 @@ private fun ensureOverlayLayers(style: Style) {
     if (style.getLayer(LYR_ROUTE_LINE) == null) {
         style.addLayer(
             LineLayer(LYR_ROUTE_LINE, SRC_ROUTES).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(5.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
+    }
+    if (style.getLayer(LYR_TRAFFIC_LINE) == null) {
+        style.addLayer(
+            LineLayer(LYR_TRAFFIC_LINE, SRC_TRAFFIC).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
                 PropertyFactory.lineWidth(5.5f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -400,6 +442,7 @@ private fun updateOverlaySources(
     destination: Place,
     syncPoint: SyncPoint?,
     userLocation: GeoPoint?,
+    showTrafficOverlay: Boolean,
 ) {
     val routeFeatures = routes.distinctBy { it.mode to it.polyline }.mapNotNull { route ->
         if (route.polyline.size < 2) return@mapNotNull null
@@ -409,6 +452,34 @@ private fun updateOverlaySources(
         }
     }
     style.getSourceAs<GeoJsonSource>(SRC_ROUTES)?.setGeoJson(FeatureCollection.fromFeatures(routeFeatures))
+
+    val trafficFeatures = if (showTrafficOverlay) {
+        val slowPeers = members.filter { (it.speedKmh ?: 99) < 15 && it.position != null }
+        routes.flatMap { route ->
+            route.trafficSegments.map { seg ->
+                val peerSlowdown = seg.speedKmh > 45f && slowPeers.any { peer ->
+                    val pos = peer.position ?: return@any false
+                    NavigationMath.distanceToSegmentMeters(pos, seg.start, seg.end) <= 150.0
+                }
+                val colorHex = when {
+                    peerSlowdown || seg.level == TrafficLevel.RED -> "#DC2626"
+                    seg.level == TrafficLevel.AMBER -> "#F59E0B"
+                    else -> "#16A34A"
+                }
+                Feature.fromGeometry(
+                    LineString.fromLngLats(
+                        listOf(
+                            Point.fromLngLat(seg.start.longitude, seg.start.latitude),
+                            Point.fromLngLat(seg.end.longitude, seg.end.latitude),
+                        ),
+                    ),
+                ).apply {
+                    addStringProperty("color", colorHex)
+                }
+            }
+        }
+    } else emptyList()
+    style.getSourceAs<GeoJsonSource>(SRC_TRAFFIC)?.setGeoJson(FeatureCollection.fromFeatures(trafficFeatures))
 
     val markerFeatures = mutableListOf<Feature>()
     markerFeatures += Feature.fromGeometry(
@@ -432,6 +503,7 @@ private fun updateOverlaySources(
     members.forEach { member ->
         val pos = member.position ?: return@forEach
         markerFeatures += Feature.fromGeometry(Point.fromLngLat(pos.longitude, pos.latitude)).apply {
+            addStringProperty("member_id", member.user.id)
             addStringProperty("color", member.user.avatarTone.color.toHex())
             addNumberProperty("radius", 13)
             addStringProperty("label", member.user.initials)

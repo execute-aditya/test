@@ -13,6 +13,15 @@ class RouteStepResponse(BaseModel):
     end_lng: float
 
 
+class TrafficSegmentResponse(BaseModel):
+    start_lat: float
+    start_lng: float
+    end_lat: float
+    end_lng: float
+    level: str
+    speed_kmh: float = 0.0
+
+
 class RouteOptionResponse(BaseModel):
     id: str
     trip_id: str
@@ -26,6 +35,9 @@ class RouteOptionResponse(BaseModel):
     has_tolls: bool = False
     note: str | None = None
     steps: list[RouteStepResponse] = []
+    traffic_segments: list[TrafficSegmentResponse] = []
+    traffic_summary: str | None = None
+    traffic_delay_s: int = 0
 
 
 class WaypointInput(BaseModel):
@@ -49,3 +61,4 @@ class SelectRouteRequest(BaseModel):
     polyline: str = Field(min_length=1)
     distance_m: int = Field(ge=0)
     duration_s: int = Field(ge=0)
+    route_summary: str | None = None

@@ -9,9 +9,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -44,14 +46,33 @@ class LocationTrackingService : Service() {
         }
     }
 
+    private fun readBatteryTelemetry(): Pair<Int?, Boolean> {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val fallbackPct = if (level >= 0 && scale > 0) (level * 100) / scale else null
+        val cap = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 }
+            ?: fallbackPct
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = bm?.isCharging == true ||
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        return cap to charging
+    }
+
     private fun forward(location: Location) {
         if (trackingId == null || tripSession.state.value.activeTripId != trackingId) return
+        val (batteryPct, isCharging) = readBatteryTelemetry()
         tripSession.updateLocation(
-            GeoPoint(location.latitude, location.longitude),
-            if (location.hasSpeed()) (location.speed * 3.6f).toInt().coerceAtLeast(0) else null,
-            Instant.ofEpochMilli(location.time),
-            location.bearing.takeIf { location.hasBearing() },
-            location.accuracy.takeIf { location.hasAccuracy() },
+            point = GeoPoint(location.latitude, location.longitude),
+            speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).toInt().coerceAtLeast(0) else 0,
+            updatedAt = Instant.ofEpochMilli(location.time),
+            bearingDeg = location.bearing.takeIf { location.hasBearing() },
+            accuracy = location.accuracy.takeIf { location.hasAccuracy() },
+            batteryPercent = batteryPct,
+            isCharging = isCharging,
         )
     }
 

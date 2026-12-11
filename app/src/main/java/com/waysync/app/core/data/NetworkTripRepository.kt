@@ -272,6 +272,7 @@ class NetworkTripRepository(
                 polyline = encodePolyline(selected.polyline),
                 distanceM = selected.distanceMeters,
                 durationS = selected.durationSeconds,
+                routeSummary = selected.name,
             ),
         ).toDomain()
         upsertTrip(updated)
@@ -373,7 +374,13 @@ class NetworkTripRepository(
 
     override fun sendLocation(tripId: String, userId: String, frame: OutgoingLocationFrame) {
         val update = LiveMemberUpdate(
-            userId, GeoPoint(frame.lat, frame.lng), frame.speed?.let { (it * 3.6).toInt() }, Instant.parse(frame.ts),
+            userId = userId,
+            position = GeoPoint(frame.lat, frame.lng),
+            speedKmh = frame.speedKmh?.toInt() ?: frame.speed?.let { (it * 3.6).toInt() },
+            bearingDeg = frame.bearing,
+            batteryPercent = frame.batteryPercent,
+            isCharging = frame.isCharging ?: false,
+            updatedAt = Instant.parse(frame.ts),
         )
         applyWsEvent(TripWsEvent.MemberLocation(tripId, update))
         wsClient.sendLocation(tripId, frame)
@@ -410,7 +417,14 @@ class NetworkTripRepository(
         val members = fresh.members.map { member ->
             val prior = old.members.find { it.user.id == member.user.id } ?: return@map member
             if (member.updatedAt != null && (prior.updatedAt == null || member.updatedAt > prior.updatedAt)) member
-            else member.copy(position = prior.position, speedKmh = prior.speedKmh, updatedAt = prior.updatedAt)
+            else member.copy(
+                position = prior.position,
+                speedKmh = prior.speedKmh,
+                bearingDeg = prior.bearingDeg,
+                batteryPercent = prior.batteryPercent,
+                isCharging = prior.isCharging,
+                updatedAt = prior.updatedAt,
+            )
         }
         return fresh.copy(
             origin = old.origin, scheduledAt = old.scheduledAt, members = members, syncPoints = points,
@@ -426,7 +440,11 @@ class NetworkTripRepository(
                 val fix = byUser[member.user.id] ?: return@member member
                 if (fix.updatedAt != null && member.updatedAt?.isAfter(fix.updatedAt) == true) return@member member
                 member.copy(
-                    position = fix.position ?: member.position, speedKmh = fix.speedKmh ?: member.speedKmh,
+                    position = fix.position ?: member.position,
+                    speedKmh = fix.speedKmh ?: member.speedKmh,
+                    bearingDeg = fix.bearingDeg ?: member.bearingDeg,
+                    batteryPercent = fix.batteryPercent ?: member.batteryPercent,
+                    isCharging = if (fix.batteryPercent != null) fix.isCharging else member.isCharging,
                     updatedAt = fix.updatedAt ?: member.updatedAt,
                     sharing = if (fix.state == "online") SharingState.SHARING else SharingState.OFF,
                 )
@@ -527,6 +545,7 @@ class NetworkTripRepository(
                     })
                 } }
             }
+            is TripWsEvent.RouteUpdated -> Unit
             is TripWsEvent.Alert -> Unit
         }
     }

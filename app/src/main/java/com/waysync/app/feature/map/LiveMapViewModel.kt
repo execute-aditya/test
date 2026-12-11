@@ -54,6 +54,11 @@ data class LiveMapUiState(
     val memberSyncDistances: List<Pair<String, Int>> = emptyList(),
     val arrivedNotification: String? = null,
     val regroupedSyncPoint: SyncPoint? = null,
+    val routeUpdateBanner: String? = null,
+    val availableRoutes: List<RouteOption> = emptyList(),
+    val isLoadingRoutes: Boolean = false,
+    val showTrafficOverlay: Boolean = true,
+    val focusPoint: GeoPoint? = null,
 )
 
 private data class SyncOverlayState(
@@ -62,6 +67,11 @@ private data class SyncOverlayState(
     val separationDismissed: Boolean = false,
     val arrivedNotification: String? = null,
     val regroupedSyncPointId: String? = null,
+    val routeUpdateBanner: String? = null,
+    val availableRoutes: List<RouteOption> = emptyList(),
+    val isLoadingRoutes: Boolean = false,
+    val showTrafficOverlay: Boolean = true,
+    val focusPoint: GeoPoint? = null,
 )
 
 @HiltViewModel
@@ -185,6 +195,11 @@ class LiveMapViewModel @Inject constructor(
             memberSyncDistances = distances,
             arrivedNotification = overlay.arrivedNotification,
             regroupedSyncPoint = regrouped,
+            routeUpdateBanner = overlay.routeUpdateBanner,
+            availableRoutes = overlay.availableRoutes,
+            isLoadingRoutes = overlay.isLoadingRoutes,
+            showTrafficOverlay = overlay.showTrafficOverlay,
+            focusPoint = overlay.focusPoint,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
 
@@ -244,6 +259,12 @@ class LiveMapViewModel @Inject constructor(
                         syncOverlay.value = syncOverlay.value.copy(
                             regroupedSyncPointId = null,
                             arrivedNotification = null,
+                        )
+                    }
+                    is TripWsEvent.RouteUpdated -> if (event.tripId == activeId && event.userId != auth.currentUser.value?.id) {
+                        val who = event.userName?.takeIf(String::isNotBlank) ?: "A member"
+                        syncOverlay.value = syncOverlay.value.copy(
+                            routeUpdateBanner = "$who changed route: ${event.routeSummary} (${event.etaMinutes} min)",
                         )
                     }
                     else -> Unit
@@ -309,8 +330,16 @@ class LiveMapViewModel @Inject constructor(
     }
 
     private fun TripSessionState.frame() = OutgoingLocationFrame(
-        type = "location", lat = checkNotNull(lastPoint).latitude, lng = lastPoint.longitude,
-        speed = lastSpeedKmh?.div(3.6f), bearing = lastBearingDeg, accuracy = accuracy,
+        type = "location",
+        lat = checkNotNull(lastPoint).latitude,
+        lng = lastPoint.longitude,
+        speed = lastSpeedKmh?.div(3.6f),
+        speedKmh = lastSpeedKmh?.toFloat(),
+        bearing = lastBearingDeg,
+        accuracy = accuracy,
+        batteryPercent = batteryPercent,
+        isCharging = isCharging,
+        recordedAt = lastUpdatedAt?.toString(),
         ts = checkNotNull(lastUpdatedAt).toString(),
     )
 
@@ -499,7 +528,50 @@ class LiveMapViewModel @Inject constructor(
     }
 
     fun dismissSyncBanner() {
-        syncOverlay.value = syncOverlay.value.copy(syncPointBanner = null, arrivedNotification = null)
+        syncOverlay.value = syncOverlay.value.copy(syncPointBanner = null, arrivedNotification = null, routeUpdateBanner = null)
+    }
+
+    fun toggleTrafficOverlay() {
+        syncOverlay.value = syncOverlay.value.copy(showTrafficOverlay = !syncOverlay.value.showTrafficOverlay)
+    }
+
+    fun focusOnPoint(point: GeoPoint?) {
+        syncOverlay.value = syncOverlay.value.copy(focusPoint = point)
+    }
+
+    fun loadMidTripRoutes(trip: Trip) {
+        val userId = auth.currentUser.value?.id.orEmpty()
+        val live = tripSession.state.value.lastPoint
+            ?: trip.members.firstOrNull { it.user.id == userId }?.position
+            ?: trip.origin.location.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }
+            ?: return
+        val mode = trip.members.firstOrNull { it.user.id == userId }?.mode ?: TravelMode.MOTORCYCLE
+        syncOverlay.value = syncOverlay.value.copy(isLoadingRoutes = true)
+        viewModelScope.launch {
+            val fresh = runCatching { tripRepo.recalculateRoute(trip.id, mode, live) }.getOrNull().orEmpty()
+            syncOverlay.value = syncOverlay.value.copy(
+                availableRoutes = fresh.ifEmpty { trip.routes },
+                isLoadingRoutes = false,
+            )
+        }
+    }
+
+    fun switchRouteMidTrip(trip: Trip, route: RouteOption) {
+        val userId = auth.currentUser.value?.id.orEmpty()
+        viewModelScope.launch {
+            runCatching { tripRepo.selectRoute(trip.id, route.id) }
+            val updatedTrip = trip.copy(
+                routes = (listOf(route) + trip.routes.filterNot { it.id == route.id }),
+                members = trip.members.map { m ->
+                    if (m.user.id == userId) m.copy(selectedRouteId = route.id) else m
+                },
+            )
+            navigationEngine.startNavigation(updatedTrip, userId, targetOverride = null)
+            syncOverlay.value = syncOverlay.value.copy(
+                routeUpdateBanner = "Route updated: ${route.name}",
+                availableRoutes = emptyList(),
+            )
+        }
     }
 
     fun dismissSeparation6km() {

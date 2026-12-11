@@ -180,7 +180,11 @@ class LocationFrame(BaseModel):
     lng: float = Field(ge=-180, le=180)
     accuracy: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     speed: float | None = Field(default=None, allow_inf_nan=False)
+    speed_kmh: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     bearing: float | None = Field(default=None, allow_inf_nan=False)
+    battery_percent: int | None = Field(default=None, ge=0, le=100)
+    is_charging: bool | None = None
+    recorded_at: datetime | None = None
     ts: datetime | None = None
 
 
@@ -195,12 +199,21 @@ async def _record_location(
     )
     if member is None:
         raise HTTPException(status_code=403, detail="Active sharing membership required")
-    ts = frame.ts or datetime.now(UTC)
+    ts = frame.recorded_at or frame.ts or datetime.now(UTC)
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=UTC)
+    computed_kmh = (
+        frame.speed_kmh
+        if frame.speed_kmh is not None
+        else (round(frame.speed * 3.6, 1) if frame.speed is not None else None)
+    )
     payload = {
-        **frame.model_dump(exclude={"ts"}), "user_id": user.id,
-        "ts": ts.astimezone(UTC).isoformat(), "state": "online",
+        **frame.model_dump(exclude={"ts", "recorded_at"}),
+        "speed_kmh": computed_kmh,
+        "user_id": user.id,
+        "ts": ts.astimezone(UTC).isoformat(),
+        "recorded_at": ts.astimezone(UTC).isoformat(),
+        "state": "online",
     }
     # REST retries the newest socket frame. Do not rewind a pin or double-count a fix.
     if not await location_store.set_member_location(trip_id, user.id, payload, settings):

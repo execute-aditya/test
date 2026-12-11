@@ -5,6 +5,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.tables import Route, SyncPoint, Trip, TripEvent, TripMember, User
+from app.modules.locations.store import location_store
 from app.modules.routing.cache import route_cache
 from app.modules.routing.provider import GeoCoord, RouteCandidate, decode_polyline
 from app.modules.routing.providers import _build_synthetic_steps, build_routing_provider
@@ -13,6 +14,7 @@ from app.modules.routing.schemas import (
     RouteOptionsRequest,
     RouteStepResponse,
     SelectRouteRequest,
+    TrafficSegmentResponse,
     WaypointInput,
 )
 from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
@@ -157,6 +159,19 @@ async def _compute_route_options(
                 )
                 for s in c.steps
             ],
+            traffic_segments=[
+                TrafficSegmentResponse(
+                    start_lat=ts.start_lat,
+                    start_lng=ts.start_lng,
+                    end_lat=ts.end_lat,
+                    end_lng=ts.end_lng,
+                    level=ts.level,
+                    speed_kmh=ts.speed_kmh,
+                )
+                for ts in c.traffic_segments
+            ],
+            traffic_summary=c.traffic_summary,
+            traffic_delay_s=c.traffic_delay_s,
         )
         for c in cached
     ]
@@ -247,4 +262,18 @@ async def select_my_route(
     tm.selected_route_id = route.id
     await db.commit()
     await db.refresh(trip)
+    await location_store.broadcast(
+        trip.id,
+        {
+            "v": 1,
+            "type": "route_updated",
+            "trip_id": trip.id,
+            "user_id": current_user.id,
+            "user_name": current_user.name,
+            "route_summary": body.route_summary or f"{mode.title()} route",
+            "eta_minutes": max(1, body.duration_s // 60),
+            "distance_km": round(body.distance_m / 1000.0, 1),
+            "polyline": body.polyline,
+        },
+    )
     return await _load_trip_response(db, trip)

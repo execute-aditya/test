@@ -22,6 +22,16 @@ class RouteStep:
 
 
 @dataclass(frozen=True)
+class TrafficSegment:
+    start_lat: float
+    start_lng: float
+    end_lat: float
+    end_lng: float
+    level: str  # GREEN, AMBER, RED
+    speed_kmh: float
+
+
+@dataclass(frozen=True)
 class RouteCandidate:
     id: str
     name: str
@@ -33,6 +43,9 @@ class RouteCandidate:
     has_tolls: bool = False
     note: str | None = None
     steps: list[RouteStep] = field(default_factory=list)
+    traffic_segments: list[TrafficSegment] = field(default_factory=list)
+    traffic_summary: str | None = None
+    traffic_delay_s: int = 0
 
 
 @dataclass(frozen=True)

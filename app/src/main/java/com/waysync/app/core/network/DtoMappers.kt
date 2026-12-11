@@ -98,7 +98,10 @@ internal fun TripDto.toDomain(origin: Place? = null): Trip {
             member.toDomain().copy(
                 position = fix?.let { GeoPoint(it.lat, it.lng) },
                 updatedAt = fix?.let { runCatching { Instant.parse(it.ts) }.getOrNull() },
-                speedKmh = fix?.speed?.let { (it * 3.6).toInt() },
+                speedKmh = fix?.speedKmh?.toInt() ?: fix?.speed?.let { (it * 3.6).toInt() },
+                bearingDeg = fix?.bearing,
+                batteryPercent = fix?.batteryPercent,
+                isCharging = fix?.isCharging ?: false,
             )
         },
         syncPoints = syncPoints.orEmpty().map { it.toDomain() },
@@ -132,6 +135,18 @@ internal fun RouteOptionDto.toDomain(): RouteOption {
         polyline = decodePolyline(polyline),
         hasTolls = hasTolls,
         steps = steps.map { it.toDomain() },
+        trafficSegments = trafficSegments.map {
+            com.waysync.app.core.model.TrafficSegment(
+                start = GeoPoint(it.startLat, it.startLng),
+                end = GeoPoint(it.endLat, it.endLng),
+                level = runCatching {
+                    com.waysync.app.core.model.TrafficLevel.valueOf(it.level.uppercase())
+                }.getOrDefault(com.waysync.app.core.model.TrafficLevel.GREEN),
+                speedKmh = it.speedKmh,
+            )
+        },
+        trafficSummary = trafficSummary,
+        trafficDelaySeconds = trafficDelayS,
     )
 }
 

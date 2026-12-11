@@ -54,6 +54,8 @@ data class TripMember(
     val updatedAt: Instant? = null,
     val speedKmh: Int? = null,
     val batteryPercent: Int? = null,
+    val bearingDeg: Float? = null,
+    val isCharging: Boolean = false,
 ) {
     fun presence(now: Instant): Presence {
         if (sharing != SharingState.SHARING || updatedAt == null) return Presence.OFFLINE
@@ -76,6 +78,15 @@ data class RouteStep(
     val endLocation: GeoPoint,
 )
 
+enum class TrafficLevel { GREEN, AMBER, RED }
+
+data class TrafficSegment(
+    val start: GeoPoint,
+    val end: GeoPoint,
+    val level: TrafficLevel,
+    val speedKmh: Float = 0f,
+)
+
 data class RouteOption(
     val id: String,
     val tripId: String,
@@ -88,6 +99,9 @@ data class RouteOption(
     val hasTolls: Boolean = false,
     val steps: List<RouteStep> = emptyList(),
     val isEstimate: Boolean = false,
+    val trafficSegments: List<TrafficSegment> = emptyList(),
+    val trafficSummary: String? = null,
+    val trafficDelaySeconds: Int = 0,
 )
 
 data class SyncArrival(val eta: Instant, val arrivedAt: Instant? = null) {

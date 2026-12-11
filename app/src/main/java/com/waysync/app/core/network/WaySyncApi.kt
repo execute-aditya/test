@@ -175,6 +175,10 @@ data class LocationDto(
     val lat: Double,
     val lng: Double,
     val speed: Double? = null,
+    @SerialName("speed_kmh") val speedKmh: Double? = null,
+    val bearing: Float? = null,
+    @SerialName("battery_percent") val batteryPercent: Int? = null,
+    @SerialName("is_charging") val isCharging: Boolean? = null,
     val ts: String,
 )
 
@@ -192,6 +196,16 @@ data class RouteStepDto(
 )
 
 @Serializable
+data class TrafficSegmentDto(
+    @SerialName("start_lat") val startLat: Double,
+    @SerialName("start_lng") val startLng: Double,
+    @SerialName("end_lat") val endLat: Double,
+    @SerialName("end_lng") val endLng: Double,
+    val level: String,
+    @SerialName("speed_kmh") val speedKmh: Float = 0f,
+)
+
+@Serializable
 data class RouteOptionDto(
     val id: String,
     @SerialName("trip_id") val tripId: String,
@@ -205,6 +219,9 @@ data class RouteOptionDto(
     @SerialName("has_tolls") val hasTolls: Boolean = false,
     val note: String? = null,
     val steps: List<RouteStepDto> = emptyList(),
+    @SerialName("traffic_segments") val trafficSegments: List<TrafficSegmentDto> = emptyList(),
+    @SerialName("traffic_summary") val trafficSummary: String? = null,
+    @SerialName("traffic_delay_s") val trafficDelayS: Int = 0,
 )
 
 @Serializable
@@ -231,6 +248,7 @@ data class SelectRouteRequestDto(
     val polyline: String,
     @SerialName("distance_m") val distanceM: Int,
     @SerialName("duration_s") val durationS: Int,
+    @SerialName("route_summary") val routeSummary: String? = null,
 )
 
 @Serializable

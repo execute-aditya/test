@@ -9,6 +9,7 @@ from app.modules.routing.provider import (
     RouteCandidate,
     RouteStep,
     RoutingProvider,
+    TrafficSegment,
     decode_polyline,
     encode_polyline,
 )
@@ -534,7 +535,7 @@ class OSRMProvider(RoutingProvider):
         url = (
             f"https://router.project-osrm.org/route/v1/{profile}/"
             f"{coords_str}"
-            "?overview=full&geometries=polyline&steps=true&alternatives=true"
+            "?overview=full&geometries=polyline&steps=true&alternatives=true&annotations=speed,duration,distance"
         )
         try:
             async with httpx.AsyncClient(timeout=OSRM_TIMEOUT_SECONDS) as client:
@@ -622,6 +623,7 @@ class OSRMProvider(RoutingProvider):
                     if s.strip() and s.strip().lower() not in {"unnamed road", "unnamed"}
                 ]
                 corridor = ", ".join(dict.fromkeys(leg_summaries)) or ", ".join(corridor_roads[:2])
+                traffic_segments, traffic_delay_s, traffic_summary = self._extract_traffic(rt, poly, m)
                 candidates.append(
                     RouteCandidate(
                         id=f"osrm-{uuid4().hex[:8]}",
@@ -633,6 +635,9 @@ class OSRMProvider(RoutingProvider):
                         duration_s=dur_s,
                         has_tolls=False,
                         steps=steps,
+                        traffic_segments=traffic_segments,
+                        traffic_summary=traffic_summary,
+                        traffic_delay_s=traffic_delay_s,
                     )
                 )
                 if len(candidates) >= 3:
@@ -655,6 +660,9 @@ class OSRMProvider(RoutingProvider):
                         has_tolls=c.has_tolls,
                         note=c.note,
                         steps=c.steps,
+                        traffic_segments=c.traffic_segments,
+                        traffic_summary=c.traffic_summary,
+                        traffic_delay_s=c.traffic_delay_s,
                     )
                 )
             if out:
@@ -662,6 +670,58 @@ class OSRMProvider(RoutingProvider):
         except Exception:
             pass
         return await self._fallback.get_routes(origin, destination, mode, avoid_tolls, waypoints, waypoint_labels)
+
+    @staticmethod
+    def _extract_traffic(rt: dict, poly: str, mode: str) -> tuple[list[TrafficSegment], int, str]:
+        if not poly or mode in {"WALKING", "BICYCLE"}:
+            return [], 0, "Clear traffic"
+        pts = decode_polyline(poly)
+        if len(pts) < 2:
+            return [], 0, "Clear traffic"
+        speeds_mps: list[float] = []
+        durations_s: list[float] = []
+        for leg in rt.get("legs", []):
+            ann = leg.get("annotation") or {}
+            speeds_mps.extend(ann.get("speed") or [])
+            durations_s.extend(ann.get("duration") or [])
+        if not speeds_mps:
+            return [], 0, "Clear traffic"
+
+        segments: list[TrafficSegment] = []
+        delay_s = 0.0
+        n_segs = min(len(pts) - 1, len(speeds_mps))
+        for i in range(n_segs):
+            spd_kmh = float(speeds_mps[i]) * 3.6
+            level = "GREEN" if spd_kmh >= 38.0 else ("AMBER" if spd_kmh >= 18.0 else "RED")
+            if level == "RED":
+                delay_s += (durations_s[i] * 0.45) if i < len(durations_s) else 5.0
+            elif level == "AMBER":
+                delay_s += (durations_s[i] * 0.2) if i < len(durations_s) else 2.0
+            if segments and segments[-1].level == level:
+                prev = segments[-1]
+                segments[-1] = TrafficSegment(
+                    start_lat=prev.start_lat,
+                    start_lng=prev.start_lng,
+                    end_lat=pts[i + 1].lat,
+                    end_lng=pts[i + 1].lng,
+                    level=level,
+                    speed_kmh=round((prev.speed_kmh + spd_kmh) / 2.0, 1),
+                )
+            else:
+                segments.append(
+                    TrafficSegment(
+                        start_lat=pts[i].lat,
+                        start_lng=pts[i].lng,
+                        end_lat=pts[i + 1].lat,
+                        end_lng=pts[i + 1].lng,
+                        level=level,
+                        speed_kmh=round(spd_kmh, 1),
+                    )
+                )
+        delay_int = int(delay_s)
+        delay_mins = delay_int // 60
+        summary = f"+{delay_mins} min slowdown ahead" if delay_mins >= 1 else "Clear traffic"
+        return segments, delay_int, summary
 
     async def get_eta(self, origin: GeoCoord, destination: GeoCoord, mode: str) -> EtaResult:
         routes = await self.get_routes(origin, destination, mode)

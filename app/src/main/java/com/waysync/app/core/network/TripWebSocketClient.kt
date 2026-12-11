@@ -41,7 +41,11 @@ data class OutgoingLocationFrame(
     val lng: Double,
     val accuracy: Float? = null,
     val speed: Float? = null,
+    @SerialName("speed_kmh") val speedKmh: Float? = null,
     val bearing: Float? = null,
+    @SerialName("battery_percent") val batteryPercent: Int? = null,
+    @SerialName("is_charging") val isCharging: Boolean? = null,
+    @SerialName("recorded_at") val recordedAt: String? = null,
     val ts: String,
 )
 
@@ -49,6 +53,9 @@ data class LiveMemberUpdate(
     val userId: String,
     val position: GeoPoint? = null,
     val speedKmh: Int? = null,
+    val bearingDeg: Float? = null,
+    val batteryPercent: Int? = null,
+    val isCharging: Boolean = false,
     val updatedAt: Instant? = null,
     val state: String = "online",
 )
@@ -76,6 +83,15 @@ sealed interface TripWsEvent {
     data class SyncPointCleared(
         val tripId: String,
         val syncPointId: String,
+    ) : TripWsEvent
+    data class RouteUpdated(
+        val tripId: String,
+        val userId: String,
+        val userName: String?,
+        val routeSummary: String,
+        val etaMinutes: Int,
+        val distanceKm: Double,
+        val polyline: String,
     ) : TripWsEvent
     data class Ended(val tripId: String) : TripWsEvent
     data class Snapshot(val tripId: String, val members: List<LiveMemberUpdate>) : TripWsEvent
@@ -252,6 +268,18 @@ class TripWebSocketClient @Inject constructor(
                 val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
                 TripWsEvent.SyncPointCleared(tripId, spId)
             }
+            "route_updated" -> {
+                val userId = obj["user_id"]?.jsonPrimitive?.content ?: return null
+                TripWsEvent.RouteUpdated(
+                    tripId = tripId,
+                    userId = userId,
+                    userName = obj["user_name"]?.jsonPrimitive?.content,
+                    routeSummary = obj["route_summary"]?.jsonPrimitive?.content ?: "Updated route",
+                    etaMinutes = obj["eta_minutes"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
+                    distanceKm = obj["distance_km"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                    polyline = obj["polyline"]?.jsonPrimitive?.content.orEmpty(),
+                )
+            }
             "room_state", "snapshot" -> {
                 val members = obj["members"]?.jsonArray?.mapNotNull { el ->
                     parseMember(el.jsonObject)
@@ -317,12 +345,22 @@ class TripWebSocketClient @Inject constructor(
         val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull
         val lng = obj["lng"]?.jsonPrimitive?.doubleOrNull
         val speedMps = obj["speed"]?.jsonPrimitive?.doubleOrNull
-        val ts = obj["ts"]?.jsonPrimitive?.content?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val speedKmh = obj["speed_kmh"]?.jsonPrimitive?.doubleOrNull?.toInt()
+            ?: speedMps?.let { (it * 3.6).toInt() }
+        val bearing = obj["bearing"]?.jsonPrimitive?.doubleOrNull?.toFloat()
+        val batteryPct = obj["battery_percent"]?.jsonPrimitive?.content?.toIntOrNull()
+        val isCharging = obj["is_charging"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+        val ts = (obj["recorded_at"] ?: obj["ts"])?.jsonPrimitive?.content?.let {
+            runCatching { Instant.parse(it) }.getOrNull()
+        }
         val state = obj["state"]?.jsonPrimitive?.content ?: "online"
         return LiveMemberUpdate(
             userId = userId,
             position = if (lat != null && lng != null) GeoPoint(lat, lng) else null,
-            speedKmh = speedMps?.let { (it * 3.6).toInt() },
+            speedKmh = speedKmh,
+            bearingDeg = bearing,
+            batteryPercent = batteryPct,
+            isCharging = isCharging,
             updatedAt = ts,
             state = state,
         )

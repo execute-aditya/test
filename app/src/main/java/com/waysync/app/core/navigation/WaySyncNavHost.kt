@@ -505,6 +505,10 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onDismissSeparation6km = vm::dismissSeparation6km,
                         onDismissSyncBanner = vm::dismissSyncBanner,
                         onResumeFromSyncPoint = vm::resumeTripFromSyncPoint,
+                        onToggleTraffic = vm::toggleTrafficOverlay,
+                        onOpenMidTripRoutes = vm::loadMidTripRoutes,
+                        onSwitchRoute = vm::switchRouteMidTrip,
+                        onCenterOnPoint = vm::focusOnPoint,
                     )
                 }
 

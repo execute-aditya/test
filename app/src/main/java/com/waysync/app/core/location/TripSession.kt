@@ -22,6 +22,8 @@ data class TripSessionState(
     val lastSpeedKmh: Int? = null,
     val lastBearingDeg: Float? = null,
     val accuracy: Float? = null,
+    val batteryPercent: Int? = null,
+    val isCharging: Boolean = false,
     val simulating: Boolean = false,
 )
 
@@ -50,7 +52,8 @@ class TripSession @Inject constructor() {
 
     fun updateLocation(
         point: GeoPoint, speedKmh: Int?, updatedAt: Instant, bearingDeg: Float? = null,
-        accuracy: Float? = null, simulated: Boolean = false,
+        accuracy: Float? = null, batteryPercent: Int? = null, isCharging: Boolean = false,
+        simulated: Boolean = false,
     ) {
         val previous = _state.value
         if (!previous.isTracking || previous.simulating != simulated) return
@@ -58,6 +61,8 @@ class TripSession @Inject constructor() {
         val fix = previous.copy(
             lastPoint = point, lastSpeedKmh = speedKmh, lastUpdatedAt = updatedAt,
             lastBearingDeg = bearingDeg, accuracy = accuracy,
+            batteryPercent = batteryPercent ?: previous.batteryPercent,
+            isCharging = if (batteryPercent != null) isCharging else previous.isCharging,
         )
         _state.value = fix
         fixes.tryEmit(fix)

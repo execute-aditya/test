@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RoundaboutRight
 import androidx.compose.material.icons.rounded.Sos
 import androidx.compose.material.icons.rounded.Straight
+import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.TurnLeft
 import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material3.*
@@ -81,6 +83,10 @@ fun LiveMapScreen(
     onDismissSeparation6km: () -> Unit = {},
     onDismissSyncBanner: () -> Unit = {},
     onResumeFromSyncPoint: (Trip, String) -> Unit = { _, _ -> },
+    onToggleTraffic: () -> Unit = {},
+    onOpenMidTripRoutes: (Trip) -> Unit = {},
+    onSwitchRoute: (Trip, com.waysync.app.core.model.RouteOption) -> Unit = { _, _ -> },
+    onCenterOnPoint: (com.waysync.app.core.model.GeoPoint?) -> Unit = {},
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -106,6 +112,7 @@ fun LiveMapScreen(
     val context = LocalContext.current
     var selectedMember by remember { mutableStateOf<TripMember?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    var showRoutesSheet by remember { mutableStateOf(false) }
     var followUser by remember { mutableStateOf(true) }
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -145,14 +152,83 @@ fun LiveMapScreen(
         val freshMember = trip.members.firstOrNull { it.user.id == member.user.id } ?: member
         MemberBottomSheet(
             member = freshMember,
-            selfLocation = me?.position,
+            selfLocation = navState.userLocation ?: me?.position,
+            destination = trip.destination,
             syncPoint = syncPoint,
+            hasActiveSos = uiState.incomingSos?.userId == freshMember.user.id,
             onDismiss = { selectedMember = null },
             onShowRoute = {
                 onFocusMemberRoute(freshMember.user.id)
                 selectedMember = null
             },
+            onCenterOnMember = { pt ->
+                followUser = false
+                onCenterOnPoint(pt)
+            },
+            onPinSyncPointAtMember = { pt ->
+                onDropSyncPoint(trip.id, pt)
+            },
         )
+    }
+
+    if (showRoutesSheet) {
+        @OptIn(ExperimentalMaterial3Api::class)
+        ModalBottomSheet(
+            onDismissRequest = { showRoutesSheet = false },
+            shape = WaySyncLayout.SheetShape,
+            containerColor = WaySyncColors.Surface,
+        ) {
+            val options = uiState.availableRoutes.ifEmpty { trip.routes }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = WaySyncLayout.PageMargin)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Switch route", style = MaterialTheme.typography.titleLarge, color = WaySyncColors.Text)
+                if (uiState.isLoadingRoutes && options.isEmpty()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = WaySyncColors.Primary)
+                }
+                options.forEach { route ->
+                    val mins = (route.durationSeconds / 60).coerceAtLeast(1)
+                    val km = String.format(Locale.US, "%.1f km", route.distanceMeters / 1000.0)
+                    val isCurrent = navState.activeRoute?.id == route.id || me?.selectedRouteId == route.id
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isCurrent) WaySyncColors.PrimaryTint else WaySyncColors.Background,
+                        border = BorderStroke(1.dp, if (isCurrent) WaySyncColors.Primary else WaySyncColors.Border),
+                        onClick = {
+                            followUser = true
+                            onSwitchRoute(trip, route)
+                            showRoutesSheet = false
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(route.name, style = MaterialTheme.typography.titleMedium, color = WaySyncColors.Text)
+                                Text(
+                                    text = "$km · ${route.trafficSummary ?: "Clear traffic"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (route.trafficDelaySeconds >= 60) WaySyncColors.Sync else WaySyncColors.SecondaryText,
+                                )
+                            }
+                            Text(
+                                text = "$mins min",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = WaySyncColors.Primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Box(modifier = modifier.fillMaxSize().background(WaySyncColors.Land)) {
@@ -168,8 +244,13 @@ fun LiveMapScreen(
             userLocation = navState.userLocation ?: me?.position,
             userBearingDeg = navState.userBearingDeg,
             followUser = followUser,
-            onUserMapDrag = { followUser = false },
+            onUserMapDrag = {
+                followUser = false
+                onCenterOnPoint(null)
+            },
             onMapLongClick = { point -> onDropSyncPoint(trip.id, point) },
+            showTrafficOverlay = uiState.showTrafficOverlay,
+            focusPoint = uiState.focusPoint,
         )
 
         Column(
@@ -230,7 +311,7 @@ fun LiveMapScreen(
                     }
                 }
             }
-            val syncBanner = uiState.arrivedNotification ?: uiState.syncPointBanner
+            val syncBanner = uiState.arrivedNotification ?: uiState.routeUpdateBanner ?: uiState.syncPointBanner
             if (syncBanner != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -577,6 +658,41 @@ fun LiveMapScreen(
                     )
                 }
             }
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = CircleShape,
+                color = if (uiState.showTrafficOverlay) WaySyncColors.PrimaryTint else WaySyncColors.Surface,
+                border = BorderStroke(1.dp, if (uiState.showTrafficOverlay) WaySyncColors.Primary else WaySyncColors.Border),
+                shadowElevation = 2.dp,
+                onClick = onToggleTraffic,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Traffic,
+                        contentDescription = "Toggle traffic overlay",
+                        tint = if (uiState.showTrafficOverlay) WaySyncColors.Primary else WaySyncColors.Text,
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = CircleShape,
+                color = WaySyncColors.Surface,
+                border = BorderStroke(1.dp, WaySyncColors.Border),
+                shadowElevation = 2.dp,
+                onClick = {
+                    onOpenMidTripRoutes(trip)
+                    showRoutesSheet = true
+                },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.AltRoute,
+                        contentDescription = "Switch route",
+                        tint = WaySyncColors.Primary,
+                    )
+                }
+            }
         }
 
         if (navState.isNavigating) {
@@ -893,8 +1009,9 @@ private fun ActiveNavigationBottomHud(
                         fontWeight = FontWeight.Bold,
                         color = WaySyncColors.Primary,
                     )
+                    val trafficTag = navState.activeRoute?.trafficSummary?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
                     Text(
-                        text = "${formatNavDistance(navState.remainingDistanceMeters)} • Arrive ${navState.estimatedArrivalText}",
+                        text = "${formatNavDistance(navState.remainingDistanceMeters)} • Arrive ${navState.estimatedArrivalText}$trafficTag",
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = WaySyncColors.SecondaryText,
                     )
