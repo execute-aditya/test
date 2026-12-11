@@ -128,4 +128,26 @@ class FakeWaySyncRepositoryTest {
         trips.leaveTrip(active.id)
         assertFalse(trips.trips.value.any { it.status == TripStatus.ACTIVE })
     }
+
+    @Test fun sessionStoragePersistsProfileAndSignOutAcrossInstances() = runBlocking {
+        val storage = InMemorySessionStorage()
+        val firstRepo = FakeWaySyncRepository(clock, sessionStorage = storage)
+        assertNull(firstRepo.currentUser.value)
+
+        firstRepo.requestOtp("+91 98765 00001")
+        assertTrue(firstRepo.verifyOtp("+91 98765 00001", "123456"))
+        firstRepo.updateProfile("Karan", TravelMode.CAR, AvatarTone.SLATE)
+        firstRepo.updateSettings(UserSettings(emergencyContacts = listOf(EmergencyContact("Dad", "+91 98000 11111"))))
+
+        val restartedRepo = FakeWaySyncRepository(clock, sessionStorage = storage)
+        assertEquals("Karan", restartedRepo.currentUser.value?.name)
+        assertEquals("+91 98765 00001", restartedRepo.currentUser.value?.phone)
+        assertEquals(TravelMode.CAR, restartedRepo.currentUser.value?.defaultMode)
+        assertEquals(AvatarTone.SLATE, restartedRepo.currentUser.value?.avatarTone)
+        assertEquals("Dad", restartedRepo.settings.value.emergencyContacts.single().name)
+
+        restartedRepo.signOut()
+        val afterLogoutRepo = FakeWaySyncRepository(clock, sessionStorage = storage)
+        assertNull(afterLogoutRepo.currentUser.value)
+    }
 }

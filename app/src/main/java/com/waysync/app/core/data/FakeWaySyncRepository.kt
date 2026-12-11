@@ -17,14 +17,41 @@ import kotlinx.coroutines.sync.withLock
 class FakeWaySyncRepository(
     private val clock: Clock = Clock.systemUTC(),
     private val scope: CoroutineScope? = null,
+    private val sessionStorage: SessionStorage = InMemorySessionStorage(SessionState(isSignedIn = true)),
 ) : AuthRepository, GroupRepository, TripRepository, SafetyRepository, SettingsRepository {
     private val lock = Mutex()
     private val seed = SampleData(clock.instant())
-    private var profile = seed.aditya
-    private val user = MutableStateFlow<User?>(profile)
+    private val initialSession = sessionStorage.state.value
+    private var profile = seed.aditya.let { base ->
+        val savedName = initialSession.name.takeIf { it.isNotBlank() } ?: base.name
+        val savedPhone = initialSession.phone.takeIf { it.isNotBlank() } ?: base.phone
+        val savedMode = if (initialSession.name.isNotBlank() || initialSession.phone.isNotBlank()) {
+            initialSession.preferredMode
+        } else base.defaultMode
+        val savedTone = if (initialSession.name.isNotBlank() || initialSession.phone.isNotBlank()) {
+            initialSession.avatarTone
+        } else base.avatarTone
+        base.copy(
+            name = savedName,
+            phone = savedPhone,
+            defaultMode = savedMode,
+            initials = savedName.take(2).uppercase(),
+            avatarTone = savedTone,
+        )
+    }
+    private var pendingPhone: String? = null
+    private val user = MutableStateFlow<User?>(if (initialSession.isSignedIn) profile else null)
     private val groupList = MutableStateFlow(seed.groups)
     private val tripList = MutableStateFlow(seed.trips)
-    private val preferences = MutableStateFlow(UserSettings())
+    private val preferences = MutableStateFlow(
+        UserSettings(
+            emergencyContacts = if (initialSession.emergencyContactName.isNotBlank() &&
+                initialSession.emergencyContactPhone.isNotBlank()
+            ) {
+                listOf(EmergencyContact(initialSession.emergencyContactName, initialSession.emergencyContactPhone))
+            } else emptyList(),
+        ),
+    )
     private val inbox = MutableStateFlow(seed.notifications)
     private val alerts = MutableStateFlow(listOf(seed.incomingSos))
     private val invitations = mutableMapOf(seed.invitation.inviteCode to seed.invitation)
@@ -37,6 +64,9 @@ class FakeWaySyncRepository(
     override val sosEvents = alerts.asStateFlow()
 
     init {
+        if (initialSession.isSignedIn) {
+            updateAccount(profile)
+        }
         seed.groups.forEach(::scheduleExpiry)
     }
 
@@ -92,19 +122,56 @@ class FakeWaySyncRepository(
         }
     }
 
-    override suspend fun signIn(phone: String) = lock.withLock {
-        require(phone.isNotBlank())
-        updateAccount(profile.copy(phone = phone.trim()))
+    override suspend fun requestOtp(phone: String) = lock.withLock {
+        require(phone.matches(Regex("""\+91 [0-9]{5} [0-9]{5}""")))
+        pendingPhone = phone
     }
 
-    override suspend fun updateProfile(name: String, defaultMode: TravelMode) = lock.withLock {
+    override suspend fun verifyOtp(phone: String, code: String) = lock.withLock {
+        // Local demo challenge. Any six digits work once for the requested phone.
+        if (phone != pendingPhone || !code.matches(Regex("[0-9]{6}"))) return@withLock false
+        pendingPhone = null
+        val updated = profile.copy(phone = phone)
+        updateAccount(updated)
+        sessionStorage.saveProfile(updated.name, updated.phone, updated.defaultMode, updated.avatarTone)
+        sessionStorage.setSignedIn(true)
+        true
+    }
+
+    override suspend fun signInWithGoogle() = lock.withLock {
+        pendingPhone = null
+        updateAccount(profile)
+        sessionStorage.saveProfile(profile.name, profile.phone, profile.defaultMode, profile.avatarTone)
+        sessionStorage.setSignedIn(true)
+    }
+
+    override suspend fun signIn(phone: String) = lock.withLock {
+        require(phone.isNotBlank())
+        pendingPhone = null
+        val updated = profile.copy(phone = phone.trim())
+        updateAccount(updated)
+        sessionStorage.saveProfile(updated.name, updated.phone, updated.defaultMode, updated.avatarTone)
+        sessionStorage.setSignedIn(true)
+    }
+
+    override suspend fun updateProfile(name: String, defaultMode: TravelMode, avatarTone: AvatarTone?) = lock.withLock {
         require(name.isNotBlank())
         val cleanName = name.trim()
-        updateAccount(me().copy(name = cleanName, defaultMode = defaultMode, initials = cleanName.take(2).uppercase()))
+        val updated = me().copy(
+            name = cleanName,
+            defaultMode = defaultMode,
+            initials = cleanName.take(2).uppercase(),
+            avatarTone = avatarTone ?: me().avatarTone,
+        )
+        updateAccount(updated)
+        sessionStorage.saveProfile(updated.name, updated.phone, updated.defaultMode, updated.avatarTone)
+        sessionStorage.setSignedIn(true)
     }
 
     override suspend fun signOut() = lock.withLock {
+        pendingPhone = null
         user.value = null
+        sessionStorage.setSignedIn(false)
         preferences.value = settings.value.copy(sharingPaused = true)
         tripList.value = trips.value.map { it.withSharing() }
     }
@@ -319,6 +386,8 @@ class FakeWaySyncRepository(
         me()
         require(settings.separationMeters > 0 && settings.historyDays >= 0)
         preferences.value = settings
+        val contact = settings.emergencyContacts.firstOrNull()
+        sessionStorage.saveEmergencyContact(contact?.name.orEmpty(), contact?.phone.orEmpty())
         tripList.value = trips.value.map { it.withSharing() }
     }
 

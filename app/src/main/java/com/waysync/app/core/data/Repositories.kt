@@ -6,8 +6,11 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface AuthRepository {
     val currentUser: StateFlow<User?>
+    suspend fun requestOtp(phone: String)
+    suspend fun verifyOtp(phone: String, code: String): Boolean
+    suspend fun signInWithGoogle()
     suspend fun signIn(phone: String)
-    suspend fun updateProfile(name: String, defaultMode: TravelMode)
+    suspend fun updateProfile(name: String, defaultMode: TravelMode, avatarTone: AvatarTone? = null)
     suspend fun signOut()
 }
 

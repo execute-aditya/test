@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="skip">Skip</string>
+    <string name="next">Next</string>
+    <string name="get_started">Get started</string>
+    <string name="intro_map">See everyone on one map</string>
+    <string name="intro_map_body">Share live location with your group during a trip, and stop the moment it ends.</string>
+    <string name="intro_routes">Your mode, your route</string>
+    <string name="intro_routes_body">Bike, car or on foot, everyone gets a route that fits how they travel.</string>
+    <string name="intro_sync">Stay in sync, stay safe</string>
+    <string name="intro_sync_body">Meet at sync points, get separation alerts and send SOS in one tap.</string>
+    <string name="welcome">Welcome to WaySync</string>
+    <string name="sign_in_body">Sign in with your phone number to join your group.</string>
+    <string name="country_code">+91</string>
+    <string name="phone_number">Phone number</string>
+    <string name="phone_hint">98765 43210</string>
+    <string name="send_otp">Send OTP</string>
+    <string name="or_label">or</string>
+    <string name="google_sign_in">Continue with Google</string>
+    <string name="terms">By continuing you agree to the Terms and Privacy Policy.</string>
+    <string name="enter_code">Enter the 6-digit code</string>
+    <string name="code_label">6-digit verification code</string>
+    <string name="sent_to">Sent to %1$s</string>
+    <string name="change">Change</string>
+    <string name="resend_timer">Resend code in 00:%1$02d</string>
+    <string name="resend">Resend code</string>
+    <string name="verify">Verify</string>
+    <string name="setup_profile">Set up your profile</string>
+    <string name="avatar_color">Change avatar color</string>
+    <string name="your_name">Your name</string>
+    <string name="choose_mode">How do you usually travel?</string>
+    <string name="mode_hint">You can change this for every trip.</string>
+    <string name="optional_contact">Emergency contact (optional)</string>
+    <string name="contact_name">Name</string>
+    <string name="contact_phone">Phone</string>
+    <string name="continue_label">Continue</string>
+    <string name="invalid_phone">Enter a 10-digit phone number.</string>
+    <string name="invalid_code">Enter all six digits to verify your number.</string>
+    <string name="invalid_name">Enter your name.</string>
+    <string name="invalid_contact">Enter a contact name and valid phone number, or leave both fields empty.</string>
+    <string name="greeting">Good morning, %1$s</string>
+    <string name="sharing_count">%1$d of %2$d sharing location</string>
+    <string name="next_stop">Next sync point: %1$s, your ETA %2$d min</string>
+</resources>

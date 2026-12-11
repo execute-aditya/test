@@ -31,12 +31,14 @@ fun WaySyncPrimaryButton(
 fun WaySyncSecondaryButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, icon: ImageVector? = null,
-) = WaySyncButton(text, onClick, modifier, enabled, icon, primary = false)
+    leadingIcon: (@Composable () -> Unit)? = null,
+) = WaySyncButton(text, onClick, modifier, enabled, icon, primary = false, leadingIcon = leadingIcon)
 
 @Composable
 private fun WaySyncButton(
     text: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean,
     icon: ImageVector?, primary: Boolean,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val accent = if (enabled) colors.primary else WaySyncColors.Disabled
@@ -53,7 +55,10 @@ private fun WaySyncButton(
             disabledContentColor = if (primary) colors.onPrimary else accent,
         ),
     ) {
-        if (icon != null) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(8.dp))
+        } else if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
         }
@@ -94,8 +99,9 @@ fun InitialsAvatar(
                 .then(if (mode != null) Modifier.border(3.dp, mode.color, CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            Text(initials.take(2).uppercase(), color = Color.White,
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            val style = if (size >= 96.dp) MaterialTheme.typography.displaySmall
+                else MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            Text(initials.take(2).uppercase(), color = Color.White, style = style)
         }
         if (mode != null) {
             Box(

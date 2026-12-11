@@ -1,9 +1,11 @@
 package com.waysync.app.core.data
 
+import android.content.Context
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -22,8 +24,17 @@ abstract class RepositoryModule {
     companion object {
         @Provides
         @Singleton
-        fun provideRepository() = FakeWaySyncRepository(
+        fun provideSessionStorage(
+            @ApplicationContext context: Context,
+        ): SessionStorage = SharedPreferencesSessionStorage(context)
+
+        @Provides
+        @Singleton
+        fun provideRepository(
+            sessionStorage: SessionStorage,
+        ) = FakeWaySyncRepository(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            sessionStorage = sessionStorage,
         )
     }
 }
