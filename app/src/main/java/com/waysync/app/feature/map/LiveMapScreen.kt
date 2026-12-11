@@ -1,8 +1,16 @@
 package com.waysync.app.feature.map
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.core.content.ContextCompat
+import com.waysync.app.core.location.LocationTrackingService
+import com.waysync.app.core.model.TravelMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -78,6 +86,25 @@ fun LiveMapScreen(
     val context = LocalContext.current
     var selectedMember by remember { mutableStateOf<TripMember?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPermission = granted
+        if (granted && trip.status == TripStatus.ACTIVE) {
+            val mode = trip.members.firstOrNull { it.user.id == uiState.currentUserId }?.mode ?: TravelMode.MOTORCYCLE
+            runCatching { LocationTrackingService.start(context, trip.id, trip.name, mode) }
+        }
+    }
 
     val now = Instant.now()
     val me = trip.members.firstOrNull { it.user.id == uiState.currentUserId }
@@ -189,7 +216,44 @@ fun LiveMapScreen(
                                     onPauseOrResume(trip)
                                 },
                             )
-                            if (uiState.incomingSos != null) {
+                            if (!hasLocationPermission) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val perms = buildList {
+                            add(Manifest.permission.ACCESS_FINE_LOCATION)
+                            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }.toTypedArray()
+                        permissionLauncher.launch(perms)
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.PrimaryTint,
+                    border = BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.4f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Allow location access to share live GPS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.Text,
+                        )
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaySyncColors.Primary,
+                        )
+                    }
+                }
+            }
+
+            if (uiState.incomingSos != null) {
                                 DropdownMenuItem(
                                     text = { Text("View incoming SOS", color = WaySyncColors.Alert) },
                                     onClick = {
@@ -206,6 +270,43 @@ fun LiveMapScreen(
                                 },
                             )
                         }
+                    }
+                }
+            }
+
+            if (!hasLocationPermission) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val perms = buildList {
+                            add(Manifest.permission.ACCESS_FINE_LOCATION)
+                            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }.toTypedArray()
+                        permissionLauncher.launch(perms)
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.PrimaryTint,
+                    border = BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.4f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Allow location access to share live GPS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.Text,
+                        )
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaySyncColors.Primary,
+                        )
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package com.waysync.app.feature
 
 import com.waysync.app.core.data.FakeWaySyncRepository
+import com.waysync.app.core.location.TripSession
 import com.waysync.app.core.model.BatteryMode
 import com.waysync.app.core.model.SosStatus
 import com.waysync.app.core.model.TravelMode
@@ -86,7 +87,7 @@ class WaySyncViewModelsTest {
     fun tripsLiveMapSafetyAndProfileFlowsWorkEndToEnd() = runTest(dispatcher) {
         val repo = FakeWaySyncRepository()
         val tripsVm = TripsViewModel(repo, repo, repo)
-        val mapVm = LiveMapViewModel(repo, repo, repo)
+        val mapVm = LiveMapViewModel(repo, repo, repo, TripSession())
         val safetyVm = SafetyViewModel(repo, repo, repo, repo)
         val profileVm = ProfileViewModel(repo, repo, repo, repo)
 

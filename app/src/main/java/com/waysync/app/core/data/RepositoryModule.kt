@@ -3,6 +3,7 @@ package com.waysync.app.core.data
 import android.content.Context
 import com.waysync.app.core.network.AuthApi
 import com.waysync.app.core.network.TokenStorage
+import com.waysync.app.core.network.TripWebSocketClient
 import com.waysync.app.core.network.WaySyncApi
 import dagger.Binds
 import dagger.Module
@@ -20,7 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 abstract class RepositoryModule {
     @Binds abstract fun auth(repository: NetworkAuthRepository): AuthRepository
     @Binds abstract fun groups(repository: NetworkGroupRepository): GroupRepository
-    @Binds abstract fun trips(repository: FakeWaySyncRepository): TripRepository
+    @Binds abstract fun trips(repository: NetworkTripRepository): TripRepository
     @Binds abstract fun safety(repository: FakeWaySyncRepository): SafetyRepository
     @Binds abstract fun settings(repository: FakeWaySyncRepository): SettingsRepository
 
@@ -65,6 +66,23 @@ abstract class RepositoryModule {
         ) = NetworkGroupRepository(
             api = api,
             tokenStorage = tokenStorage,
+            fallback = fallback,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+
+        @Provides
+        @Singleton
+        fun provideNetworkTripRepository(
+            @ApplicationContext context: Context,
+            api: WaySyncApi,
+            tokenStorage: TokenStorage,
+            wsClient: TripWebSocketClient,
+            fallback: FakeWaySyncRepository,
+        ) = NetworkTripRepository(
+            context = context,
+            api = api,
+            tokenStorage = tokenStorage,
+            wsClient = wsClient,
             fallback = fallback,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )

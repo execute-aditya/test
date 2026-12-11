@@ -89,6 +89,44 @@ class NetworkRepositoriesTest {
         override suspend fun changeMemberRole(groupId: String, userId: String, body: UpdateMemberRoleRequestDto): GroupDto =
             getGroup(groupId)
         override suspend fun removeMember(groupId: String, userId: String) {}
+
+        private val trips = mutableListOf<TripDto>()
+
+        override suspend fun createTrip(groupId: String, body: CreateTripRequestDto): TripDto {
+            val t = TripDto(
+                id = "t-${trips.size + 1}",
+                groupId = groupId,
+                name = body.name,
+                activityLabel = body.activityLabel,
+                destLat = body.destLat,
+                destLng = body.destLng,
+                destName = body.destName,
+                status = "PLANNED",
+                members = listOf(TripMemberDto(currentUser, body.travelMode, "LEAD", null, "OFF", Instant.now().toString())),
+            )
+            trips.add(t)
+            return t
+        }
+
+        override suspend fun getTrip(tripId: String): TripDto = trips.first { it.id == tripId }
+
+        override suspend fun startTrip(tripId: String): TripDto =
+            getTrip(tripId).copy(status = "ACTIVE", startedAt = Instant.now().toString()).also { updated ->
+                trips.replaceAll { if (it.id == tripId) updated else it }
+            }
+
+        override suspend fun pauseTrip(tripId: String): TripDto =
+            getTrip(tripId).copy(status = "PAUSED").also { updated ->
+                trips.replaceAll { if (it.id == tripId) updated else it }
+            }
+
+        override suspend fun endTrip(tripId: String): TripDto =
+            getTrip(tripId).copy(status = "COMPLETED", endedAt = Instant.now().toString()).also { updated ->
+                trips.replaceAll { if (it.id == tripId) updated else it }
+            }
+
+        override suspend fun joinTrip(tripId: String, body: JoinTripRequestDto): TripDto = getTrip(tripId)
+        override suspend fun updateMyTripPlan(tripId: String, body: UpdateTripMeRequestDto): TripDto = getTrip(tripId)
     }
 
     @Test

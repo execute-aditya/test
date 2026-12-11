@@ -111,6 +111,52 @@ data class GroupDto(
 @Serializable
 data class UpdateMemberRoleRequestDto(val role: String)
 
+@Serializable
+data class CreateTripRequestDto(
+    val name: String,
+    @SerialName("activity_label") val activityLabel: String = "Ride",
+    @SerialName("dest_lat") val destLat: Double,
+    @SerialName("dest_lng") val destLng: Double,
+    @SerialName("dest_name") val destName: String,
+    @SerialName("travel_mode") val travelMode: String = "MOTORCYCLE",
+)
+
+@Serializable
+data class JoinTripRequestDto(
+    @SerialName("travel_mode") val travelMode: String = "MOTORCYCLE",
+)
+
+@Serializable
+data class UpdateTripMeRequestDto(
+    @SerialName("travel_mode") val travelMode: String? = null,
+    @SerialName("trip_role") val tripRole: String? = null,
+)
+
+@Serializable
+data class TripMemberDto(
+    val user: UserDto,
+    @SerialName("travel_mode") val travelMode: String = "MOTORCYCLE",
+    @SerialName("trip_role") val tripRole: String = "REGULAR",
+    @SerialName("selected_route_id") val selectedRouteId: String? = null,
+    @SerialName("sharing_state") val sharingState: String = "OFF",
+    @SerialName("joined_at") val joinedAt: String,
+)
+
+@Serializable
+data class TripDto(
+    val id: String,
+    @SerialName("group_id") val groupId: String,
+    val name: String,
+    @SerialName("activity_label") val activityLabel: String = "Ride",
+    @SerialName("dest_lat") val destLat: Double,
+    @SerialName("dest_lng") val destLng: Double,
+    @SerialName("dest_name") val destName: String,
+    val status: String = "PLANNED",
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
+    val members: List<TripMemberDto> = emptyList(),
+)
+
 interface AuthApi {
     @POST("auth/otp/request")
     suspend fun requestOtp(@Body body: OtpRequestDto): OtpRequestResponseDto
@@ -165,4 +211,34 @@ interface WaySyncApi {
         @Path("id") groupId: String,
         @Path("userId") userId: String,
     )
+
+    @POST("groups/{id}/trips")
+    suspend fun createTrip(
+        @Path("id") groupId: String,
+        @Body body: CreateTripRequestDto,
+    ): TripDto
+
+    @GET("trips/{id}")
+    suspend fun getTrip(@Path("id") tripId: String): TripDto
+
+    @POST("trips/{id}/start")
+    suspend fun startTrip(@Path("id") tripId: String): TripDto
+
+    @POST("trips/{id}/pause")
+    suspend fun pauseTrip(@Path("id") tripId: String): TripDto
+
+    @POST("trips/{id}/end")
+    suspend fun endTrip(@Path("id") tripId: String): TripDto
+
+    @POST("trips/{id}/join")
+    suspend fun joinTrip(
+        @Path("id") tripId: String,
+        @Body body: JoinTripRequestDto,
+    ): TripDto
+
+    @PATCH("trips/{id}/me")
+    suspend fun updateMyTripPlan(
+        @Path("id") tripId: String,
+        @Body body: UpdateTripMeRequestDto,
+    ): TripDto
 }

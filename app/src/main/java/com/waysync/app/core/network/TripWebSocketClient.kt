@@ -1,0 +1,235 @@
+package com.waysync.app.core.network
+
+import com.waysync.app.BuildConfig
+import com.waysync.app.core.model.GeoPoint
+import com.waysync.app.core.model.Presence
+import java.time.Duration
+import java.time.Instant
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+@Serializable
+data class OutgoingLocationFrame(
+    val type: String = "location",
+    val lat: Double,
+    val lng: Double,
+    val accuracy: Float? = null,
+    val speed: Float? = null,
+    val bearing: Float? = null,
+    val ts: String,
+)
+
+data class LiveMemberUpdate(
+    val userId: String,
+    val position: GeoPoint? = null,
+    val speedKmh: Int? = null,
+    val updatedAt: Instant? = null,
+    val state: String = "online",
+)
+
+sealed interface TripWsEvent {
+    data class Snapshot(val tripId: String, val members: List<LiveMemberUpdate>) : TripWsEvent
+    data class MemberLocation(val tripId: String, val update: LiveMemberUpdate) : TripWsEvent
+    data class MemberState(val tripId: String, val userId: String, val state: String) : TripWsEvent
+}
+
+@Singleton
+class TripWebSocketClient @Inject constructor(
+    private val client: OkHttpClient,
+    private val tokenStorage: TokenStorage,
+    private val json: Json,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _events = MutableSharedFlow<TripWsEvent>(extraBufferCapacity = 64)
+    val events: SharedFlow<TripWsEvent> = _events.asSharedFlow()
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+    @Volatile private var activeTripId: String? = null
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var pendingLocation: OutgoingLocationFrame? = null
+    private var reconnectJob: Job? = null
+    private var backoffMillis = 1_000L
+
+    fun connect(tripId: String) {
+        if (activeTripId == tripId && socket != null) return
+        activeTripId = tripId
+        backoffMillis = 1_000L
+        openSocket(tripId)
+    }
+
+    fun disconnect() {
+        activeTripId = null
+        pendingLocation = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        socket?.close(1000, "Trip stopped")
+        socket = null
+        _connected.value = false
+    }
+
+    fun sendLocation(
+        lat: Double,
+        lng: Double,
+        accuracy: Float?,
+        speed: Float?,
+        bearing: Float?,
+        ts: String,
+    ) {
+        val frame = OutgoingLocationFrame(
+            lat = lat,
+            lng = lng,
+            accuracy = accuracy,
+            speed = speed,
+            bearing = bearing,
+            ts = ts,
+        )
+        val ws = socket
+        if (ws != null && _connected.value) {
+            val sent = ws.send(json.encodeToString(OutgoingLocationFrame.serializer(), frame))
+            if (!sent) {
+                pendingLocation = frame
+            }
+        } else {
+            // Bounded 1-slot buffer: keep only the latest coordinate while offline.
+            pendingLocation = frame
+        }
+    }
+
+    private fun openSocket(tripId: String) {
+        val token = tokenStorage.accessToken() ?: return
+        val wsUrl = buildWsUrl(BuildConfig.API_BASE_URL, tripId, token)
+        val request = Request.Builder().url(wsUrl).build()
+
+        socket?.cancel()
+        socket = client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    _connected.value = true
+                    backoffMillis = 1_000L
+                    pendingLocation?.let { latest ->
+                        pendingLocation = null
+                        webSocket.send(json.encodeToString(OutgoingLocationFrame.serializer(), latest))
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    parseEvent(text)?.let { _events.tryEmit(it) }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    _connected.value = false
+                    socket = null
+                    scheduleReconnect()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    _connected.value = false
+                    socket = null
+                    scheduleReconnect()
+                }
+            },
+        )
+    }
+
+    private fun scheduleReconnect() {
+        val tripId = activeTripId ?: return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(backoffMillis)
+            backoffMillis = (backoffMillis * 2).coerceAtMost(30_000L)
+            if (activeTripId == tripId) {
+                openSocket(tripId)
+            }
+        }
+    }
+
+    private fun parseEvent(text: String): TripWsEvent? = runCatching {
+        val obj = json.parseToJsonElement(text).jsonObject
+        val type = obj["type"]?.jsonPrimitive?.content ?: return null
+        val tripId = obj["trip_id"]?.jsonPrimitive?.content.orEmpty()
+        when (type) {
+            "snapshot" -> {
+                val members = obj["members"]?.jsonArray?.mapNotNull { el ->
+                    parseMember(el.jsonObject)
+                }.orEmpty()
+                TripWsEvent.Snapshot(tripId, members)
+            }
+            "member_location" -> {
+                val update = parseMember(obj) ?: return null
+                TripWsEvent.MemberLocation(tripId, update)
+            }
+            "member_state" -> {
+                val userId = obj["user_id"]?.jsonPrimitive?.content ?: return null
+                val state = obj["state"]?.jsonPrimitive?.content ?: "offline"
+                TripWsEvent.MemberState(tripId, userId, state)
+            }
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun parseMember(obj: JsonObject): LiveMemberUpdate? {
+        val userId = obj["user_id"]?.jsonPrimitive?.content ?: return null
+        val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull
+        val lng = obj["lng"]?.jsonPrimitive?.doubleOrNull
+        val speedMps = obj["speed"]?.jsonPrimitive?.doubleOrNull
+        val ts = obj["ts"]?.jsonPrimitive?.content?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val state = obj["state"]?.jsonPrimitive?.content ?: "online"
+        return LiveMemberUpdate(
+            userId = userId,
+            position = if (lat != null && lng != null) GeoPoint(lat, lng) else null,
+            speedKmh = speedMps?.let { (it * 3.6).toInt() },
+            updatedAt = ts,
+            state = state,
+        )
+    }
+
+    companion object {
+        fun buildWsUrl(apiBaseUrl: String, tripId: String, token: String): String {
+            val base = apiBaseUrl.trimEnd('/')
+            val wsBase = when {
+                base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+                base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+                else -> base
+            }
+            return "$wsBase/ws?trip_id=$tripId&token=$token"
+        }
+
+        fun presenceFromTimestamp(serverTs: Instant?, now: Instant, sharing: Boolean): Presence {
+            if (!sharing || serverTs == null) return Presence.OFFLINE
+            val ageSeconds = Duration.between(serverTs, now).seconds
+            return when {
+                ageSeconds < 15 -> Presence.LIVE
+                ageSeconds < 120 -> Presence.STALE
+                else -> Presence.OFFLINE
+            }
+        }
+    }
+}

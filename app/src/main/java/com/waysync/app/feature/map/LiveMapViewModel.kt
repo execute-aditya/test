@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.waysync.app.core.data.AuthRepository
 import com.waysync.app.core.data.SafetyRepository
 import com.waysync.app.core.data.TripRepository
+import com.waysync.app.core.location.TripSession
+import com.waysync.app.core.location.TripSessionState
 import com.waysync.app.core.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
@@ -36,7 +38,10 @@ class LiveMapViewModel @Inject constructor(
     auth: AuthRepository,
     private val tripRepo: TripRepository,
     safetyRepo: SafetyRepository,
+    tripSession: TripSession,
 ) : ViewModel() {
+
+    val sessionState: StateFlow<TripSessionState> = tripSession.state
 
     private val alertDismissed = MutableStateFlow(false)
     private val focusedMemberId = MutableStateFlow<String?>(null)
