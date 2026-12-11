@@ -10,6 +10,7 @@ import com.waysync.app.core.network.WaySyncApi
 import com.waysync.app.core.network.toDomain
 import java.io.IOException
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,9 +27,16 @@ class NetworkGroupRepository(
     private val fallback: FakeWaySyncRepository,
     scope: CoroutineScope? = null,
     userFlow: StateFlow<User?>? = null,
+    private val localCache: WaySyncLocalCache = InMemoryLocalCache(),
 ) : GroupRepository {
 
-    private val groupList = MutableStateFlow<List<Group>>(emptyList())
+    private val groupList = MutableStateFlow(
+        if (!tokenStorage.accessToken().isNullOrBlank()) {
+            localCache.loadGroups().map { it.toDomain() }
+        } else {
+            emptyList()
+        },
+    )
     override val groups: StateFlow<List<Group>> = groupList.asStateFlow()
 
     init {
@@ -39,6 +47,10 @@ class NetworkGroupRepository(
             scope.launch {
                 userFlow.collect { user ->
                     if (user != null) refreshGroups()
+                    else {
+                        localCache.clear()
+                        groupList.value = emptyList()
+                    }
                 }
             }
         }
@@ -50,20 +62,38 @@ class NetworkGroupRepository(
             return
         }
         runCatching {
-            groupList.value = api.listGroups().map { it.toDomain() }
+            val dtos = api.listGroups()
+            localCache.saveGroups(dtos)
+            groupList.value = dtos.map { it.toDomain() }
         }
     }
 
     override suspend fun createGroup(name: String, description: String, expiresAt: Instant?): Group {
-        val created = api.createGroup(
-            CreateGroupRequestDto(
-                name = name.trim(),
-                description = description.trim(),
-                expiresAt = expiresAt?.toString(),
-            ),
-        ).toDomain()
-        groupList.value = groupList.value + created
-        return created
+        val tempId = "optimistic-${UUID.randomUUID()}"
+        val optimistic = Group(
+            id = tempId,
+            name = name.trim(),
+            description = description.trim(),
+            members = emptyList(),
+            inviteCode = "WAY-SYNC",
+            createdAt = Instant.now(),
+            expiresAt = expiresAt,
+        )
+        groupList.value = groupList.value + optimistic
+        return try {
+            val created = api.createGroup(
+                CreateGroupRequestDto(
+                    name = name.trim(),
+                    description = description.trim(),
+                    expiresAt = expiresAt?.toString(),
+                ),
+            ).toDomain()
+            groupList.value = groupList.value.map { if (it.id == tempId) created else it }
+            created
+        } catch (t: Throwable) {
+            groupList.value = groupList.value.filterNot { it.id == tempId }
+            throw t
+        }
     }
 
     override suspend fun joinGroup(inviteCode: String): Group {

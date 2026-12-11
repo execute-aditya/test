@@ -8,7 +8,7 @@ from app.core.security import get_current_user
 from app.models.tables import LocationSample, Route, SyncPoint, SyncPointArrival, Trip, TripMember, User
 from app.modules.routing.providers import _haversine_meters
 from app.modules.routing.provider import GeoCoord
-from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
+from app.modules.trips.router import _get_trip_and_check_member, _load_trips_responses
 from app.modules.trips.schemas import TripResponse
 from app.modules.trips.sync_schemas import SyncArrivalResponse, SyncPointResponse
 
@@ -154,4 +154,4 @@ async def list_my_trips(
             .where(TripMember.user_id == current_user.id)
         )
     ).scalars().all()
-    return [await _load_trip_response(db, t) for t in trips]
+    return await _load_trips_responses(db, list(trips))

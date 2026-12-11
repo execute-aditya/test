@@ -1,16 +1,25 @@
 package com.waysync.app.core.navigation
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -106,6 +115,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
 
     val navSessionVm: NavSessionViewModel = hiltViewModel()
     val globalNavState by navSessionVm.navigationEngine.state.collectAsStateWithLifecycle()
+    val isSlowLoading by navSessionVm.networkStatusTracker.isSlowLoading.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = WaySyncColors.Background,
@@ -546,6 +556,37 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     )
                 }
             }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSlowLoading,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp),
+            ) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = WaySyncColors.PrimaryTint,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.35f)),
+                    shadowElevation = 3.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = WaySyncColors.Primary,
+                        )
+                        Text(
+                            text = "Connecting to cloud server...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.Primary,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -572,4 +613,5 @@ private fun CollectAuthNavigation(
 @dagger.hilt.android.lifecycle.HiltViewModel
 class NavSessionViewModel @javax.inject.Inject constructor(
     val navigationEngine: TurnByTurnNavigationEngine,
+    val networkStatusTracker: com.waysync.app.core.network.NetworkStatusTracker,
 ) : androidx.lifecycle.ViewModel()

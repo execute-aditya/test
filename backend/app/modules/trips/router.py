@@ -19,38 +19,49 @@ VALID_MODES = {"MOTORCYCLE", "CAR", "BICYCLE", "WALKING"}
 VALID_ROLES = {"LEAD", "SWEEP", "REGULAR"}
 
 
-async def _load_trip_response(db: AsyncSession, trip: Trip) -> TripResponse:
+async def _load_trips_responses(db: AsyncSession, trips: list[Trip]) -> list[TripResponse]:
+    if not trips:
+        return []
+    trip_ids = [t.id for t in trips]
     rows = (
         await db.execute(
             select(TripMember, User)
             .join(User, User.id == TripMember.user_id)
-            .where(TripMember.trip_id == trip.id)
+            .where(TripMember.trip_id.in_(trip_ids))
         )
     ).all()
-    members = [
-        TripMemberResponse(
-            user=UserResponse.model_validate(user),
-            travel_mode=tm.travel_mode,
-            trip_role=tm.trip_role,
-            selected_route_id=tm.selected_route_id,
-            sharing_state=tm.sharing_state,
-            joined_at=tm.joined_at,
+    members_by_trip: dict[str, list[TripMemberResponse]] = {}
+    for tm, user in rows:
+        members_by_trip.setdefault(tm.trip_id, []).append(
+            TripMemberResponse(
+                user=UserResponse.model_validate(user),
+                travel_mode=tm.travel_mode,
+                trip_role=tm.trip_role,
+                selected_route_id=tm.selected_route_id,
+                sharing_state=tm.sharing_state,
+                joined_at=tm.joined_at,
+            )
         )
-        for tm, user in rows
+    return [
+        TripResponse(
+            id=t.id,
+            group_id=t.group_id,
+            name=t.name,
+            activity_label=t.activity_label,
+            dest_lat=t.dest_lat,
+            dest_lng=t.dest_lng,
+            dest_name=t.dest_name,
+            status=t.status,
+            started_at=t.started_at,
+            ended_at=t.ended_at,
+            members=members_by_trip.get(t.id, []),
+        )
+        for t in trips
     ]
-    return TripResponse(
-        id=trip.id,
-        group_id=trip.group_id,
-        name=trip.name,
-        activity_label=trip.activity_label,
-        dest_lat=trip.dest_lat,
-        dest_lng=trip.dest_lng,
-        dest_name=trip.dest_name,
-        status=trip.status,
-        started_at=trip.started_at,
-        ended_at=trip.ended_at,
-        members=members,
-    )
+
+
+async def _load_trip_response(db: AsyncSession, trip: Trip) -> TripResponse:
+    return (await _load_trips_responses(db, [trip]))[0]
 
 
 async def _get_trip_and_check_member(
@@ -86,6 +97,26 @@ async def _require_lead_or_admin(
     is_lead = tm is not None and tm.trip_role == "LEAD"
     if not is_lead and gm.role not in {"OWNER", "ADMIN"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Lead or admin required")
+
+
+@router.get("/groups/{group_id}/trips", response_model=list[TripResponse])
+async def list_group_trips(
+    group_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[TripResponse]:
+    gm = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if gm is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a group member")
+    trips = (await db.execute(select(Trip).where(Trip.group_id == group_id))).scalars().all()
+    return await _load_trips_responses(db, list(trips))
 
 
 @router.post("/groups/{group_id}/trips", response_model=TripResponse, status_code=status.HTTP_201_CREATED)

@@ -59,17 +59,26 @@ abstract class RepositoryModule {
 
         @Provides
         @Singleton
+        fun provideLocalCache(
+            @ApplicationContext context: Context,
+            json: kotlinx.serialization.json.Json,
+        ): WaySyncLocalCache = SharedPreferencesLocalCache(context, json)
+
+        @Provides
+        @Singleton
         fun provideNetworkGroupRepository(
             api: WaySyncApi,
             tokenStorage: TokenStorage,
             fallback: FakeWaySyncRepository,
             authRepository: NetworkAuthRepository,
+            localCache: WaySyncLocalCache,
         ) = NetworkGroupRepository(
             api = api,
             tokenStorage = tokenStorage,
             fallback = fallback,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             userFlow = authRepository.currentUser,
+            localCache = localCache,
         )
 
         @Provides
@@ -81,6 +90,7 @@ abstract class RepositoryModule {
             wsClient: TripWebSocketClient,
             fallback: FakeWaySyncRepository,
             authRepository: NetworkAuthRepository,
+            localCache: WaySyncLocalCache,
         ) = NetworkTripRepository(
             context = context,
             api = api,
@@ -89,6 +99,7 @@ abstract class RepositoryModule {
             fallback = fallback,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             userFlow = authRepository.currentUser,
+            localCache = localCache,
         )
 
         @Provides
