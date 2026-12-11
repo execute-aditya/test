@@ -22,7 +22,7 @@ abstract class RepositoryModule {
     @Binds abstract fun auth(repository: NetworkAuthRepository): AuthRepository
     @Binds abstract fun groups(repository: NetworkGroupRepository): GroupRepository
     @Binds abstract fun trips(repository: NetworkTripRepository): TripRepository
-    @Binds abstract fun safety(repository: FakeWaySyncRepository): SafetyRepository
+    @Binds abstract fun safety(repository: NetworkSafetyRepository): SafetyRepository
     @Binds abstract fun settings(repository: FakeWaySyncRepository): SettingsRepository
 
     companion object {
@@ -80,6 +80,21 @@ abstract class RepositoryModule {
             fallback: FakeWaySyncRepository,
         ) = NetworkTripRepository(
             context = context,
+            api = api,
+            tokenStorage = tokenStorage,
+            wsClient = wsClient,
+            fallback = fallback,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+
+        @Provides
+        @Singleton
+        fun provideNetworkSafetyRepository(
+            api: WaySyncApi,
+            tokenStorage: TokenStorage,
+            wsClient: TripWebSocketClient,
+            fallback: FakeWaySyncRepository,
+        ) = NetworkSafetyRepository(
             api = api,
             tokenStorage = tokenStorage,
             wsClient = wsClient,

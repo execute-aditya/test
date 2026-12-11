@@ -56,6 +56,29 @@ sealed interface TripWsEvent {
     data class Snapshot(val tripId: String, val members: List<LiveMemberUpdate>) : TripWsEvent
     data class MemberLocation(val tripId: String, val update: LiveMemberUpdate) : TripWsEvent
     data class MemberState(val tripId: String, val userId: String, val state: String) : TripWsEvent
+    data class EtaUpdate(
+        val tripId: String,
+        val syncPointId: String,
+        val userId: String,
+        val durationSeconds: Int,
+        val distanceMeters: Int,
+    ) : TripWsEvent
+    data class SyncPointUpdate(
+        val tripId: String,
+        val syncPointId: String,
+        val status: String,
+        val arrivedUserIds: Set<String>,
+    ) : TripWsEvent
+    data class Alert(
+        val tripId: String,
+        val alertKind: String,
+        val userId: String,
+        val userName: String?,
+        val eventId: String?,
+        val lat: Double?,
+        val lng: Double?,
+        val distanceMeters: Double?,
+    ) : TripWsEvent
 }
 
 @Singleton
@@ -190,6 +213,35 @@ class TripWebSocketClient @Inject constructor(
                 val userId = obj["user_id"]?.jsonPrimitive?.content ?: return null
                 val state = obj["state"]?.jsonPrimitive?.content ?: "offline"
                 TripWsEvent.MemberState(tripId, userId, state)
+            }
+            "eta_update" -> {
+                val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
+                val userId = obj["user_id"]?.jsonPrimitive?.content ?: return null
+                val dur = obj["duration_s"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                val dist = obj["distance_m"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                TripWsEvent.EtaUpdate(tripId, spId, userId, dur, dist)
+            }
+            "sync_point_update" -> {
+                val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
+                val status = obj["status"]?.jsonPrimitive?.content ?: "ACTIVE"
+                val arrived = obj["arrived_user_ids"]?.jsonArray?.mapNotNull {
+                    it.jsonPrimitive.content
+                }?.toSet().orEmpty()
+                TripWsEvent.SyncPointUpdate(tripId, spId, status, arrived)
+            }
+            "alert" -> {
+                val kind = obj["alert_kind"]?.jsonPrimitive?.content ?: return null
+                val userId = obj["user_id"]?.jsonPrimitive?.content.orEmpty()
+                TripWsEvent.Alert(
+                    tripId = tripId,
+                    alertKind = kind,
+                    userId = userId,
+                    userName = obj["user_name"]?.jsonPrimitive?.content,
+                    eventId = obj["event_id"]?.jsonPrimitive?.content,
+                    lat = obj["lat"]?.jsonPrimitive?.doubleOrNull,
+                    lng = obj["lng"]?.jsonPrimitive?.doubleOrNull,
+                    distanceMeters = obj["distance_m"]?.jsonPrimitive?.doubleOrNull,
+                )
             }
             else -> null
         }

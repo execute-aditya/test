@@ -1,0 +1,169 @@
+from datetime import UTC, datetime
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import Settings, get_settings
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models.tables import EmergencyContact, EmergencyEvent, TripMember, User
+from app.modules.alerts.schemas import (
+    EmergencyContactRequest,
+    EmergencyContactResponse,
+    SosEventResponse,
+    SosTriggerRequest,
+)
+from app.modules.locations.store import location_store
+from app.modules.notifications.service import notification_service
+from app.modules.trips.router import _get_trip_and_check_member
+
+router = APIRouter(tags=["alerts"])
+
+
+@router.post("/trips/{trip_id}/sos", response_model=SosEventResponse, status_code=status.HTTP_201_CREATED)
+async def trigger_sos(
+    trip_id: str,
+    body: SosTriggerRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SosEventResponse:
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
+    event = EmergencyEvent(
+        trip_id=trip.id,
+        user_id=current_user.id,
+        lat=body.lat,
+        lng=body.lng,
+        status="SENT",
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+
+    await location_store.broadcast(
+        trip.id,
+        {
+            "v": 1,
+            "type": "alert",
+            "alert_kind": "sos",
+            "trip_id": trip.id,
+            "event_id": event.id,
+            "user_id": current_user.id,
+            "user_name": current_user.name,
+            "lat": event.lat,
+            "lng": event.lng,
+            "created_at": event.created_at.isoformat(),
+        },
+        settings,
+    )
+
+    tokens = (
+        await db.execute(
+            select(User.fcm_token)
+            .join(TripMember, TripMember.user_id == User.id)
+            .where(TripMember.trip_id == trip.id, User.id != current_user.id)
+        )
+    ).scalars().all()
+    await notification_service.send_push(
+        tokens=[t for t in tokens if t],
+        title=f"SOS: {current_user.name} needs help",
+        body=f"Emergency alert triggered on {trip.name}",
+        data={"type": "sos", "trip_id": trip.id, "sos_event_id": event.id},
+        settings=settings,
+        high_priority=True,
+    )
+    return SosEventResponse.model_validate(event)
+
+
+@router.post("/sos/{event_id}/resolve", response_model=SosEventResponse)
+async def resolve_sos(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SosEventResponse:
+    event = (await db.execute(select(EmergencyEvent).where(EmergencyEvent.id == event_id))).scalar_one_or_none()
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOS event not found")
+    if event.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only sender can resolve SOS")
+
+    event.status = "RESOLVED"
+    event.resolved_at = datetime.now(UTC)
+    await db.commit()
+    await db.refresh(event)
+
+    await location_store.broadcast(
+        event.trip_id,
+        {
+            "v": 1,
+            "type": "alert",
+            "alert_kind": "sos_resolved",
+            "trip_id": event.trip_id,
+            "event_id": event.id,
+            "user_id": current_user.id,
+        },
+        settings,
+    )
+    return SosEventResponse.model_validate(event)
+
+
+@router.get("/me/emergency-contacts", response_model=list[EmergencyContactResponse])
+async def list_emergency_contacts(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[EmergencyContactResponse]:
+    rows = (
+        await db.execute(select(EmergencyContact).where(EmergencyContact.user_id == current_user.id))
+    ).scalars().all()
+    return [EmergencyContactResponse.model_validate(r) for r in rows]
+
+
+@router.post("/me/emergency-contacts", response_model=EmergencyContactResponse, status_code=status.HTTP_201_CREATED)
+async def add_emergency_contact(
+    body: EmergencyContactRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EmergencyContactResponse:
+    existing = (
+        await db.execute(
+            select(EmergencyContact).where(
+                EmergencyContact.user_id == current_user.id,
+                EmergencyContact.phone == body.phone.strip(),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.name = body.name.strip()
+        await db.commit()
+        await db.refresh(existing)
+        return EmergencyContactResponse.model_validate(existing)
+
+    contact = EmergencyContact(
+        user_id=current_user.id,
+        name=body.name.strip(),
+        phone=body.phone.strip(),
+    )
+    db.add(contact)
+    await db.commit()
+    await db.refresh(contact)
+    return EmergencyContactResponse.model_validate(contact)
+
+
+@router.delete("/me/emergency-contacts/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_emergency_contact(
+    contact_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    contact = (
+        await db.execute(
+            select(EmergencyContact).where(
+                EmergencyContact.id == contact_id,
+                EmergencyContact.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if contact is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+    await db.delete(contact)
+    await db.commit()

@@ -148,6 +148,50 @@ class NetworkRepositoriesTest {
         )
 
         override suspend fun selectRoute(tripId: String, body: SelectRouteRequestDto): TripDto = getTrip(tripId)
+
+        override suspend fun createSyncPoint(tripId: String, body: CreateSyncPointRequestDto): SyncPointDto =
+            SyncPointDto(
+                id = "sp-1",
+                tripId = tripId,
+                name = body.name,
+                lat = body.lat,
+                lng = body.lng,
+                radiusM = body.radiusM,
+            )
+
+        override suspend fun deleteSyncPoint(syncPointId: String) {}
+
+        override suspend fun triggerSos(tripId: String, body: SosTriggerRequestDto): SosEventDto =
+            SosEventDto(
+                id = "sos-1",
+                tripId = tripId,
+                userId = currentUser.id,
+                lat = body.lat,
+                lng = body.lng,
+                createdAt = Instant.now().toString(),
+            )
+
+        override suspend fun resolveSos(eventId: String): SosEventDto =
+            SosEventDto(
+                id = eventId,
+                tripId = "t-1",
+                userId = currentUser.id,
+                status = "RESOLVED",
+                createdAt = Instant.now().toString(),
+                resolvedAt = Instant.now().toString(),
+            )
+
+        override suspend fun listEmergencyContacts(): List<EmergencyContactDto> = emptyList()
+
+        override suspend fun addEmergencyContact(body: EmergencyContactRequestDto): EmergencyContactDto =
+            EmergencyContactDto(id = "ec-1", userId = currentUser.id, name = body.name, phone = body.phone)
+
+        override suspend fun deleteEmergencyContact(contactId: String) {}
+
+        override suspend fun getTripSummary(tripId: String): TripSummaryDto =
+            TripSummaryDto(tripId = tripId, name = "Trip", status = "COMPLETED")
+
+        override suspend fun listMyTrips(): List<TripDto> = trips.toList()
     }
 
     @Test

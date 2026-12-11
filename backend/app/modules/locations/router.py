@@ -5,10 +5,146 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import decode_token
-from app.models.tables import LocationSample, TripMember, User
+from app.models.tables import LocationSample, SyncPoint, SyncPointArrival, TripMember, User
 from app.modules.locations.store import location_store
+from app.modules.notifications.service import notification_service
+from app.modules.routing.provider import GeoCoord
+from app.modules.routing.providers import build_routing_provider, geodesic_meters
 
 router = APIRouter(tags=["locations"])
+SEPARATION_THRESHOLD_METERS = 500
+
+
+async def _process_sync_and_separation(
+    trip_id: str,
+    user: User,
+    member: TripMember,
+    lat: float,
+    lng: float,
+    db: AsyncSession,
+    settings: Settings,
+) -> None:
+    origin = GeoCoord(lat=lat, lng=lng)
+
+    # 1. Active sync point ETA + arrival geofence
+    active_sp = (
+        await db.execute(
+            select(SyncPoint)
+            .where(SyncPoint.trip_id == trip_id, SyncPoint.status == "ACTIVE")
+            .order_by(SyncPoint.order_index.asc())
+        )
+    ).scalars().first()
+
+    if active_sp is not None:
+        dist_m = geodesic_meters(origin, GeoCoord(active_sp.lat, active_sp.lng))
+        if location_store.should_refresh_eta(trip_id, user.id):
+            provider = build_routing_provider(settings)
+            eta = await provider.get_eta(origin, GeoCoord(active_sp.lat, active_sp.lng), member.travel_mode)
+            await location_store.broadcast(
+                trip_id,
+                {
+                    "v": 1,
+                    "type": "eta_update",
+                    "trip_id": trip_id,
+                    "sync_point_id": active_sp.id,
+                    "user_id": user.id,
+                    "duration_s": eta.duration_s,
+                    "distance_m": eta.distance_m,
+                },
+                settings,
+            )
+
+        if dist_m <= active_sp.radius_m:
+            existing = (
+                await db.execute(
+                    select(SyncPointArrival).where(
+                        SyncPointArrival.sync_point_id == active_sp.id,
+                        SyncPointArrival.user_id == user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(SyncPointArrival(sync_point_id=active_sp.id, user_id=user.id))
+                await db.flush()
+
+                all_members = (
+                    await db.execute(select(TripMember).where(TripMember.trip_id == trip_id))
+                ).scalars().all()
+                arrivals = (
+                    await db.execute(
+                        select(SyncPointArrival).where(SyncPointArrival.sync_point_id == active_sp.id)
+                    )
+                ).scalars().all()
+                arrived_ids = {a.user_id for a in arrivals}
+                all_arrived = all(m.user_id in arrived_ids for m in all_members)
+
+                if all_arrived:
+                    active_sp.status = "CLOSED"
+                    next_sp = (
+                        await db.execute(
+                            select(SyncPoint)
+                            .where(
+                                SyncPoint.trip_id == trip_id,
+                                SyncPoint.status == "UPCOMING",
+                                SyncPoint.order_index > active_sp.order_index,
+                            )
+                            .order_by(SyncPoint.order_index.asc())
+                        )
+                    ).scalars().first()
+                    if next_sp is not None:
+                        next_sp.status = "ACTIVE"
+
+                await db.commit()
+                await location_store.broadcast(
+                    trip_id,
+                    {
+                        "v": 1,
+                        "type": "sync_point_update",
+                        "trip_id": trip_id,
+                        "sync_point_id": active_sp.id,
+                        "user_id": user.id,
+                        "status": active_sp.status,
+                        "arrived_user_ids": sorted(arrived_ids),
+                    },
+                    settings,
+                )
+                tokens = (
+                    await db.execute(
+                        select(User.fcm_token)
+                        .join(TripMember, TripMember.user_id == User.id)
+                        .where(TripMember.trip_id == trip_id, User.id != user.id)
+                    )
+                ).scalars().all()
+                await notification_service.send_push(
+                    tokens=[t for t in tokens if t],
+                    title=f"{user.name} arrived at {active_sp.name}",
+                    body="Sync point arrival update",
+                    data={"type": "arrival", "trip_id": trip_id, "sync_point_id": active_sp.id},
+                    settings=settings,
+                )
+
+    # 2. Inter-member separation check
+    snapshot = await location_store.get_snapshot(trip_id, settings)
+    others = [m for m in snapshot if m.get("user_id") != user.id and m.get("lat") is not None]
+    if others:
+        nearest_m = min(
+            geodesic_meters(origin, GeoCoord(float(o["lat"]), float(o["lng"])))
+            for o in others
+        )
+        if nearest_m > SEPARATION_THRESHOLD_METERS and location_store.should_emit_separation(trip_id, user.id):
+            await location_store.broadcast(
+                trip_id,
+                {
+                    "v": 1,
+                    "type": "alert",
+                    "alert_kind": "separated_online",
+                    "trip_id": trip_id,
+                    "user_id": user.id,
+                    "user_name": user.name,
+                    "distance_m": nearest_m,
+                },
+                settings,
+            )
 
 
 @router.websocket("/ws")
@@ -122,6 +258,8 @@ async def trip_websocket(
                     )
                     db.add(sample)
                     await db.commit()
+
+                await _process_sync_and_separation(trip_id, user, member, lat, lng, db, settings)
     except WebSocketDisconnect:
         pass
     finally:
@@ -134,6 +272,18 @@ async def trip_websocket(
                 "trip_id": trip_id,
                 "user_id": user_id,
                 "state": "offline",
+            },
+            settings,
+        )
+        await location_store.broadcast(
+            trip_id,
+            {
+                "v": 1,
+                "type": "alert",
+                "alert_kind": "member_offline",
+                "trip_id": trip_id,
+                "user_id": user_id,
+                "user_name": user.name,
             },
             settings,
         )

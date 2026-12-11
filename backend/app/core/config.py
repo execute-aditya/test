@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     routing_provider: str = "fallback"
     google_routes_api_key: str = ""
     ors_api_key: str = ""
+    firebase_credentials_path: str = ""
 
 
 @lru_cache

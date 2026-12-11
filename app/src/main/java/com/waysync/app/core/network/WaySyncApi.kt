@@ -184,6 +184,85 @@ data class SelectRouteRequestDto(
     @SerialName("duration_s") val durationS: Int,
 )
 
+@Serializable
+data class CreateSyncPointRequestDto(
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    @SerialName("radius_m") val radiusM: Int = 75,
+)
+
+@Serializable
+data class SyncArrivalDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("arrived_at") val arrivedAt: String,
+)
+
+@Serializable
+data class SyncPointDto(
+    val id: String,
+    @SerialName("trip_id") val tripId: String,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    @SerialName("order_index") val orderIndex: Int = 0,
+    val status: String = "ACTIVE",
+    @SerialName("radius_m") val radiusM: Int = 75,
+    val arrivals: List<SyncArrivalDto> = emptyList(),
+)
+
+@Serializable
+data class SosTriggerRequestDto(
+    val lat: Double? = null,
+    val lng: Double? = null,
+)
+
+@Serializable
+data class SosEventDto(
+    val id: String,
+    @SerialName("trip_id") val tripId: String,
+    @SerialName("user_id") val userId: String,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val status: String = "SENT",
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("resolved_at") val resolvedAt: String? = null,
+)
+
+@Serializable
+data class EmergencyContactRequestDto(val name: String, val phone: String)
+
+@Serializable
+data class EmergencyContactDto(
+    val id: String,
+    @SerialName("user_id") val userId: String,
+    val name: String,
+    val phone: String,
+)
+
+@Serializable
+data class MemberSummaryDto(
+    @SerialName("user_id") val userId: String,
+    val name: String,
+    @SerialName("travel_mode") val travelMode: String,
+    @SerialName("distance_m") val distanceM: Int,
+    @SerialName("arrived_count") val arrivedCount: Int,
+)
+
+@Serializable
+data class TripSummaryDto(
+    @SerialName("trip_id") val tripId: String,
+    val name: String,
+    val status: String,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
+    @SerialName("duration_seconds") val durationSeconds: Int = 0,
+    @SerialName("distance_m") val distanceM: Int = 0,
+    @SerialName("member_count") val memberCount: Int = 0,
+    @SerialName("sync_points") val syncPoints: List<SyncPointDto> = emptyList(),
+    val members: List<MemberSummaryDto> = emptyList(),
+)
+
 interface AuthApi {
     @POST("auth/otp/request")
     suspend fun requestOtp(@Body body: OtpRequestDto): OtpRequestResponseDto
@@ -281,4 +360,37 @@ interface WaySyncApi {
         @Path("id") tripId: String,
         @Body body: SelectRouteRequestDto,
     ): TripDto
+
+    @POST("trips/{id}/sync-points")
+    suspend fun createSyncPoint(
+        @Path("id") tripId: String,
+        @Body body: CreateSyncPointRequestDto,
+    ): SyncPointDto
+
+    @DELETE("sync-points/{id}")
+    suspend fun deleteSyncPoint(@Path("id") syncPointId: String)
+
+    @POST("trips/{id}/sos")
+    suspend fun triggerSos(
+        @Path("id") tripId: String,
+        @Body body: SosTriggerRequestDto,
+    ): SosEventDto
+
+    @POST("sos/{id}/resolve")
+    suspend fun resolveSos(@Path("id") eventId: String): SosEventDto
+
+    @GET("me/emergency-contacts")
+    suspend fun listEmergencyContacts(): List<EmergencyContactDto>
+
+    @POST("me/emergency-contacts")
+    suspend fun addEmergencyContact(@Body body: EmergencyContactRequestDto): EmergencyContactDto
+
+    @DELETE("me/emergency-contacts/{id}")
+    suspend fun deleteEmergencyContact(@Path("id") contactId: String)
+
+    @GET("trips/{id}/summary")
+    suspend fun getTripSummary(@Path("id") tripId: String): TripSummaryDto
+
+    @GET("me/trips")
+    suspend fun listMyTrips(): List<TripDto>
 }

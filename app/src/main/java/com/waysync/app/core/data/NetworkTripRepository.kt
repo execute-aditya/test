@@ -169,6 +169,24 @@ class NetworkTripRepository(
     }
 
     override suspend fun addSyncPoint(tripId: String, place: Place, meetAt: Instant): SyncPoint {
+        if (tokenStorage.accessToken() != null) {
+            try {
+                val created = api.createSyncPoint(
+                    tripId = tripId,
+                    body = CreateSyncPointRequestDto(
+                        name = place.name.trim(),
+                        lat = place.location.latitude,
+                        lng = place.location.longitude,
+                    ),
+                ).toDomain(meetAt)
+                tripList.value = tripList.value.map { t ->
+                    if (t.id != tripId) t else t.copy(syncPoints = t.syncPoints + created)
+                }
+                return created
+            } catch (_: IOException) {
+                // Fall back when local dev server is offline.
+            }
+        }
         return fallback.addSyncPoint(tripId, place, meetAt).also {
             if (tokenStorage.accessToken() == null) tripList.value = fallback.trips.value
         }
@@ -179,6 +197,19 @@ class NetworkTripRepository(
         if (tokenStorage.accessToken() == null) {
             tripList.value = fallback.trips.value
         }
+    }
+
+    suspend fun refreshMyTrips() {
+        if (tokenStorage.accessToken() == null) return
+        runCatching {
+            val remote = api.listMyTrips().map { it.toDomain() }
+            remote.forEach(::upsertTrip)
+        }
+    }
+
+    suspend fun fetchTripSummary(tripId: String): TripSummaryDto? {
+        if (tokenStorage.accessToken() == null) return null
+        return runCatching { api.getTripSummary(tripId) }.getOrNull()
     }
 
     private fun syncTrackingService(trip: Trip) {
@@ -249,6 +280,39 @@ class NetworkTripRepository(
                     })
                 }
             }
+            is TripWsEvent.EtaUpdate -> {
+                val etaInstant = Instant.now().plusSeconds(event.durationSeconds.toLong())
+                tripList.value = tripList.value.map { trip ->
+                    if (trip.id != event.tripId) trip
+                    else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                        if (sp.id != event.syncPointId) sp
+                        else {
+                            val current = sp.arrivals[event.userId]
+                            val updated = current?.copy(eta = etaInstant) ?: SyncArrival(eta = etaInstant)
+                            sp.copy(arrivals = sp.arrivals + (event.userId to updated))
+                        }
+                    })
+                }
+            }
+            is TripWsEvent.SyncPointUpdate -> {
+                val nextStatus = runCatching { SyncStatus.valueOf(event.status.uppercase()) }
+                    .getOrDefault(SyncStatus.ACTIVE)
+                val now = Instant.now()
+                tripList.value = tripList.value.map { trip ->
+                    if (trip.id != event.tripId) trip
+                    else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                        if (sp.id != event.syncPointId) sp
+                        else sp.copy(
+                            status = nextStatus,
+                            arrivals = sp.arrivals + event.arrivedUserIds.associateWith { uid ->
+                                val prev = sp.arrivals[uid]
+                                prev?.copy(arrivedAt = prev.arrivedAt ?: now) ?: SyncArrival(now, now)
+                            },
+                        )
+                    })
+                }
+            }
+            is TripWsEvent.Alert -> Unit
         }
     }
 }

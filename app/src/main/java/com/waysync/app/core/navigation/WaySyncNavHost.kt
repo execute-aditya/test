@@ -75,7 +75,7 @@ import kotlinx.serialization.Serializable
 @Serializable private data object PrivacyLocation
 
 @Composable
-fun WaySyncNavHost() {
+fun WaySyncNavHost(initialSosEventId: String? = null) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
@@ -126,8 +126,16 @@ fun WaySyncNavHost() {
                     SplashScreen(
                         onFinished = {
                             when (vm.startupDestination()) {
-                                StartupDestination.HOME -> navController.navigate(HomeTab) {
-                                    popUpTo<Splash> { inclusive = true }
+                                StartupDestination.HOME -> {
+                                    if (!initialSosEventId.isNullOrBlank()) {
+                                        navController.navigate(ReceivedSos(initialSosEventId)) {
+                                            popUpTo<Splash> { inclusive = true }
+                                        }
+                                    } else {
+                                        navController.navigate(HomeTab) {
+                                            popUpTo<Splash> { inclusive = true }
+                                        }
+                                    }
                                 }
                                 StartupDestination.SIGN_IN -> navController.navigate(AuthGraph) {
                                     popUpTo<Splash> { inclusive = true }

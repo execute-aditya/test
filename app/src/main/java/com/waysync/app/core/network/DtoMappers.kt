@@ -8,6 +8,11 @@ import com.waysync.app.core.model.GroupRole
 import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.RouteOption
 import com.waysync.app.core.model.SharingState
+import com.waysync.app.core.model.SosEvent
+import com.waysync.app.core.model.SosStatus
+import com.waysync.app.core.model.SyncArrival
+import com.waysync.app.core.model.SyncPoint
+import com.waysync.app.core.model.SyncStatus
 import com.waysync.app.core.model.TravelMode
 import com.waysync.app.core.model.Trip
 import com.waysync.app.core.model.TripMember
@@ -156,4 +161,36 @@ internal fun decodePolyline(encoded: String): List<GeoPoint> {
         path.add(GeoPoint(lat / 1e5, lng / 1e5))
     }
     return path
+}
+
+internal fun SyncPointDto.toDomain(meetAt: Instant = Instant.now().plusSeconds(900)): SyncPoint {
+    val st = runCatching { SyncStatus.valueOf(status.uppercase()) }.getOrDefault(SyncStatus.ACTIVE)
+    return SyncPoint(
+        id = id,
+        tripId = tripId,
+        place = Place(name, GeoPoint(lat, lng)),
+        meetAt = meetAt,
+        orderIndex = orderIndex,
+        status = st,
+        arrivals = arrivals.associate { a ->
+            val at = runCatching { Instant.parse(a.arrivedAt) }.getOrElse { Instant.now() }
+            a.userId to SyncArrival(eta = at, arrivedAt = at)
+        },
+        radiusMeters = radiusM,
+    )
+}
+
+internal fun SosEventDto.toDomain(): SosEvent {
+    val st = runCatching { SosStatus.valueOf(status.uppercase()) }.getOrDefault(SosStatus.SENT)
+    val created = runCatching { Instant.parse(createdAt) }.getOrElse { Instant.now() }
+    val resolved = resolvedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    return SosEvent(
+        id = id,
+        tripId = tripId,
+        userId = userId,
+        location = if (lat != null && lng != null) GeoPoint(lat, lng) else null,
+        createdAt = created,
+        status = st,
+        resolvedAt = resolved,
+    )
 }

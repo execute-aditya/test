@@ -19,6 +19,8 @@ class LiveLocationStore:
         self._rooms: dict[str, set[WebSocket]] = defaultdict(set)
         self._memory_members: dict[str, dict[str, tuple[float, dict[str, Any]]]] = defaultdict(dict)
         self._last_persisted_at: dict[tuple[str, str], float] = {}
+        self._last_eta_at: dict[tuple[str, str], float] = {}
+        self._last_separation_at: dict[tuple[str, str], float] = {}
         self._redis = None
         self._redis_checked = False
 
@@ -88,6 +90,24 @@ class LiveLocationStore:
         last = self._last_persisted_at.get(key)
         if last is None or (now - last) >= DOWNSAMPLE_SECONDS:
             self._last_persisted_at[key] = now
+            return True
+        return False
+
+    def should_refresh_eta(self, trip_id: str, user_id: str) -> bool:
+        now = time.monotonic()
+        key = (trip_id, user_id)
+        last = self._last_eta_at.get(key)
+        if last is None or (now - last) >= 30.0:
+            self._last_eta_at[key] = now
+            return True
+        return False
+
+    def should_emit_separation(self, trip_id: str, user_id: str) -> bool:
+        now = time.monotonic()
+        key = (trip_id, user_id)
+        last = self._last_separation_at.get(key)
+        if last is None or (now - last) >= 30.0:
+            self._last_separation_at[key] = now
             return True
         return False
 

@@ -11,7 +11,7 @@ from app.modules.routing.provider import (
 )
 
 
-def _haversine_meters(a: GeoCoord, b: GeoCoord) -> int:
+def geodesic_meters(a: GeoCoord, b: GeoCoord) -> float:
     r = 6_371_000.0
     d_lat = math.radians(b.lat - a.lat)
     d_lng = math.radians(b.lng - a.lng)
@@ -19,7 +19,11 @@ def _haversine_meters(a: GeoCoord, b: GeoCoord) -> int:
         math.sin(d_lat / 2) ** 2
         + math.cos(math.radians(a.lat)) * math.cos(math.radians(b.lat)) * math.sin(d_lng / 2) ** 2
     )
-    return max(500, int(2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h))))
+    return 2 * r * math.atan2(math.sqrt(h), math.sqrt(1 - h))
+
+
+def _haversine_meters(a: GeoCoord, b: GeoCoord) -> int:
+    return max(500, int(geodesic_meters(a, b)))
 
 
 def _speed_mps(mode: str) -> float:
