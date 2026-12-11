@@ -136,7 +136,7 @@ class WaySyncViewModelsTest {
             scope = navScope,
         )
         val tripsVm = TripsViewModel(repo, repo, repo, tripSession)
-        val mapVm = LiveMapViewModel(repo, repo, repo, tripSession, navEngine)
+        val mapVm = LiveMapViewModel(repo, repo, repo, tripSession, navEngine, null)
         val safetyVm = SafetyViewModel(repo, repo, repo, repo, navEngine)
         val profileVm = ProfileViewModel(repo, repo, repo, repo)
 
@@ -158,6 +158,8 @@ class WaySyncViewModelsTest {
 
         tripsVm.initNewTrip("sunday")
         tripsVm.setTripName("Sahyadri Dawn Ride")
+        tripsVm.setOrigin("Panvel", com.waysync.app.core.model.GeoPoint(18.990, 73.110))
+        tripsVm.setDestination("Nashik", com.waysync.app.core.model.GeoPoint(19.997, 73.789))
         tripsVm.setMode(TravelMode.CAR)
         tripsVm.createTripAndOpenRoutes()
         advanceUntilIdle()

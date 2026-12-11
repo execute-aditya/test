@@ -152,17 +152,17 @@ class FallbackRoutingProvider(RoutingProvider):
         scenic_dist = int(straight_m * 1.32)
         scenic_dur = max(360, int(scenic_dist / (speed * 0.94)))
         scenic_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination)
-        scenic_name = "Via Khopoli bypass" if m != "WALKING" else "Scenic trail"
+        scenic_name = "Alternative route" if m != "WALKING" else "Scenic trail"
 
         tasks = [
-            self._build_candidate("Via Old Mumbai-Pune Highway", m, direct_pts, direct_dist, direct_dur, False),
+            self._build_candidate("Direct route", m, direct_pts, direct_dist, direct_dur, False),
         ]
         if m == "CAR" and not avoid_tolls:
             toll_dist = int(straight_m * 1.24)
             toll_dur = max(280, int(toll_dist / (speed * 1.12)))
             toll_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat - 0.018, mid_lng - 0.015), destination)
             tasks.append(
-                self._build_candidate("Via Expressway", m, toll_pts, toll_dist, toll_dur, True),
+                self._build_candidate("Expressway route", m, toll_pts, toll_dist, toll_dur, True),
             )
         tasks.append(
             self._build_candidate(scenic_name, m, scenic_pts, scenic_dist, scenic_dur, False),
@@ -546,10 +546,13 @@ class OSRMProvider(RoutingProvider):
                 if not steps and poly:
                     steps = _build_synthetic_steps(decode_polyline(poly), dist_m, dur_s, labels[idx], m)
 
+                leg_summary = (rt.get("legs") or [{}])[0].get("summary", "").strip()
+                route_name = f"Via {leg_summary}" if leg_summary else f"{labels[idx]} route"
+
                 out.append(
                     RouteCandidate(
                         id=f"osrm-{uuid4().hex[:8]}",
-                        name=f"{labels[idx]} route",
+                        name=route_name,
                         mode=m,
                         provider="osrm",
                         polyline=poly,

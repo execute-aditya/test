@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 30
     sms_api_key: str = ""
     dev_otp_code: str = "123456"
-    routing_provider: str = "fallback"
+    routing_provider: str = ""
     google_routes_api_key: str = ""
     ors_api_key: str = ""
     firebase_credentials_path: str = ""
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     def _validate_remote_database(self) -> "Settings":
         if self.testing is None:
             self.testing = _is_test_runtime()
+        if not self.routing_provider.strip():
+            self.routing_provider = "fallback" if self.testing else "osrm"
         if self.testing:
             return self
 

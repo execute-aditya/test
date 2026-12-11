@@ -146,6 +146,24 @@ fun RouteOptionsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val fastestId = availableRoutes.filterNot { it.isEstimate }.minByOrNull { it.durationSeconds }?.id
+                        if (availableRoutes.isEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = WaySyncColors.Primary,
+                                )
+                                Text(
+                                    "Finding best routes...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = WaySyncColors.SecondaryText,
+                                )
+                            }
+                        }
                         availableRoutes.forEach { route ->
                             RouteOptionCard(
                                 route = route,

@@ -405,6 +405,9 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         groups = groups,
                         onGroupSelected = vm::selectGroup,
                         onNameChange = vm::setTripName,
+                        onOriginChange = vm::setOrigin,
+                        onSelectOriginSuggestion = vm::selectOriginSuggestion,
+                        onUseCurrentOrigin = vm::useCurrentLocationForOrigin,
                         onDestinationChange = vm::setDestination,
                         onSelectSuggestion = vm::selectPlaceSuggestion,
                         onActivityChange = vm::setActivity,
@@ -504,6 +507,8 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     val args = entry.toRoute<AddSyncPoint>()
                     val vm = liveVm
                     val trips by vm.trips.collectAsStateWithLifecycle()
+                    val session by vm.sessionState.collectAsStateWithLifecycle()
+                    val syncSuggestions by vm.syncPlaceSuggestions.collectAsStateWithLifecycle()
                     AddSyncPointScreen(
                         trip = trips.firstOrNull { it.id == args.tripId },
                         onAddSyncPoint = { name, pt ->
@@ -512,6 +517,10 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                             }
                         },
                         onBack = { navController.popBackStack() },
+                        currentLocation = session.lastPoint,
+                        suggestions = syncSuggestions,
+                        onSearchQuery = vm::searchSyncPlaces,
+                        onClearSuggestions = vm::clearSyncPlaceSuggestions,
                     )
                 }
 

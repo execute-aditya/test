@@ -224,14 +224,11 @@ class NetworkRepositoriesTest {
         assertEquals(1, api.routeCalls) // Trip creation started prefetch before the screen opened.
         val first = async { repo.getRouteOptions(trip.id, TravelMode.CAR, false) }
         val second = async { repo.getRouteOptions(trip.id, TravelMode.CAR, false) }
-        val preview = first.await()
-        assertEquals(1_500L, testScheduler.currentTime)
-        assertTrue(preview.single().isEstimate)
-        assertTrue(runCatching { repo.selectRoute(trip.id, preview.single().id) }.isFailure)
-        assertEquals(preview, second.await())
-        assertEquals(preview, repo.trips.value.single().routes)
-        delay(1_001)
-        assertEquals("rt-1", repo.trips.value.single().routes.single().id)
+        val routes = first.await()
+        assertEquals(2_500L, testScheduler.currentTime)
+        assertEquals("rt-1", routes.single().id)
+        assertEquals(routes, second.await())
+        assertEquals(routes, repo.trips.value.single().routes)
         assertEquals(1, api.routeCalls)
         val before = testScheduler.currentTime
         assertEquals("rt-1", repo.getRouteOptions(trip.id, TravelMode.CAR, false).single().id)

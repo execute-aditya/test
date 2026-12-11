@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.waysync.app.core.data.AuthRepository
 import com.waysync.app.core.data.GroupRepository
 import com.waysync.app.core.data.TripRepository
+import com.waysync.app.core.location.CurrentLocationHelper
 import com.waysync.app.core.location.TripSession
 import com.waysync.app.core.model.*
 import com.waysync.app.core.network.PhotonPlaceSearch
@@ -30,11 +31,12 @@ sealed interface SummaryState {
 
 data class NewTripUiState(
     val groupId: String = "",
-    val tripName: String = "Lonavala Sunday Run",
+    val tripName: String = "",
     val originName: String = "Current Location",
-    val originLocation: GeoPoint = GeoPoint(18.990, 73.110),
-    val destinationName: String = "Tiger Point, Lonavala",
-    val destinationLocation: GeoPoint = GeoPoint(18.694, 73.376),
+    val originLocation: GeoPoint? = null,
+    val destinationName: String = "",
+    val destinationLocation: GeoPoint? = null,
+    val originSuggestions: List<Place> = emptyList(),
     val placeSuggestions: List<Place> = emptyList(),
     val activityLabel: String = "Motorcycle ride",
     val mode: TravelMode = TravelMode.MOTORCYCLE,
@@ -51,8 +53,10 @@ class TripsViewModel @Inject constructor(
     private val tripRepo: TripRepository,
     private val tripSession: TripSession,
     private val photonSearch: PhotonPlaceSearch? = null,
+    private val locationHelper: CurrentLocationHelper? = null,
 ) : ViewModel() {
 
+    private var originSearchJob: Job? = null
     private var searchJob: Job? = null
 
     private val summaryState = MutableStateFlow<SummaryState>(SummaryState.Loading)
@@ -81,7 +85,7 @@ class TripsViewModel @Inject constructor(
         val defaultGroup = groupId?.takeIf { id -> groupRepo.groups.value.any { it.id == id } }
             ?: groupRepo.groups.value.firstOrNull()?.id.orEmpty()
         val defaultMode = auth.currentUser.value?.defaultMode ?: TravelMode.MOTORCYCLE
-        val liveOrigin = tripSession.state.value.lastPoint ?: GeoPoint(18.990, 73.110)
+        val liveOrigin = tripSession.state.value.lastPoint
         draft.value = NewTripUiState(
             groupId = defaultGroup,
             originName = "Current Location",
@@ -89,18 +93,69 @@ class TripsViewModel @Inject constructor(
             mode = defaultMode,
             scheduledAt = Instant.now().plusSeconds(86400),
         )
+        if (liveOrigin == null && locationHelper != null) {
+            viewModelScope.launch {
+                val pt = locationHelper.fetchCurrentPoint() ?: return@launch
+                draft.update { cur ->
+                    if (cur.originName == "Current Location" && cur.originLocation == null) {
+                        cur.copy(originLocation = pt)
+                    } else cur
+                }
+            }
+        }
     }
 
     fun selectGroup(groupId: String) = draft.update { it.copy(groupId = groupId, error = null) }
     fun setTripName(name: String) = draft.update { it.copy(tripName = name, error = null) }
-    fun setDestination(name: String, point: GeoPoint = GeoPoint(18.694, 73.376)) {
-        val isTyping = point == draft.value.destinationLocation && name != draft.value.destinationName
-        draft.update { it.copy(destinationName = name, destinationLocation = point, error = null) }
-        if (isTyping && photonSearch != null) {
+
+    fun setOrigin(name: String, point: GeoPoint? = null) {
+        draft.update { it.copy(originName = name, originLocation = point, error = null) }
+        if (point == null && name.trim().length >= 3 && name != "Current Location" && photonSearch != null) {
+            originSearchJob?.cancel()
+            originSearchJob = viewModelScope.launch {
+                delay(250)
+                val bias = tripSession.state.value.lastPoint
+                val results = photonSearch.search(name, bias)
+                draft.update { it.copy(originSuggestions = results) }
+            }
+        } else {
+            draft.update { it.copy(originSuggestions = emptyList()) }
+        }
+    }
+
+    fun selectOriginSuggestion(place: Place) {
+        originSearchJob?.cancel()
+        draft.update {
+            it.copy(
+                originName = place.name,
+                originLocation = place.location,
+                originSuggestions = emptyList(),
+                error = null,
+            )
+        }
+    }
+
+    fun useCurrentLocationForOrigin() {
+        originSearchJob?.cancel()
+        val live = tripSession.state.value.lastPoint
+        draft.update { it.copy(originName = "Current Location", originLocation = live, originSuggestions = emptyList(), error = null) }
+        if (live == null && locationHelper != null) {
+            viewModelScope.launch {
+                val pt = locationHelper.fetchCurrentPoint() ?: return@launch
+                draft.update { it.copy(originLocation = pt) }
+            }
+        }
+    }
+
+    fun setDestination(name: String, point: GeoPoint? = null) {
+        val clearedPoint = point ?: if (name != draft.value.destinationName) null else draft.value.destinationLocation
+        draft.update { it.copy(destinationName = name, destinationLocation = clearedPoint, error = null) }
+        if (point == null && name.trim().length >= 3 && photonSearch != null) {
             searchJob?.cancel()
             searchJob = viewModelScope.launch {
                 delay(250)
-                val results = photonSearch.search(name)
+                val bias = tripSession.state.value.lastPoint ?: draft.value.originLocation
+                val results = photonSearch.search(name, bias)
                 draft.update { it.copy(placeSuggestions = results) }
             }
         } else {
@@ -143,14 +198,32 @@ class TripsViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            val resolvedOrigin = when {
+                current.originName == "Current Location" ->
+                    tripSession.state.value.lastPoint ?: current.originLocation ?: locationHelper?.fetchCurrentPoint()
+                current.originLocation != null -> current.originLocation
+                else -> photonSearch?.search(current.originName)?.firstOrNull()?.location
+            }
+            if (resolvedOrigin == null) {
+                draft.update { it.copy(error = "Waiting for GPS fix. Enter an origin address or enable location.") }
+                return@launch
+            }
+            val resolvedDestPlace = if (current.destinationLocation != null) {
+                Place(current.destinationName.trim(), current.destinationLocation)
+            } else {
+                photonSearch?.search(current.destinationName, resolvedOrigin)?.firstOrNull()
+            }
+            if (resolvedDestPlace == null) {
+                draft.update { it.copy(error = "Could not find \"${current.destinationName.trim()}\". Pick a place from suggestions.") }
+                return@launch
+            }
             runCatching {
-                val originPoint = tripSession.state.value.lastPoint ?: current.originLocation
                 tripRepo.createTrip(
                     groupId = gId,
                     name = current.tripName,
                     activityLabel = current.activityLabel,
-                    origin = Place(current.originName, originPoint),
-                    destination = Place(current.destinationName.trim(), current.destinationLocation),
+                    origin = Place(current.originName.trim(), resolvedOrigin),
+                    destination = resolvedDestPlace,
                     mode = current.mode,
                     scheduledAt = current.scheduledAt,
                 )

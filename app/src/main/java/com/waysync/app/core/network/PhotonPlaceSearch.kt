@@ -20,12 +20,13 @@ class PhotonPlaceSearch @Inject constructor(
     @UnauthenticatedClient private val client: OkHttpClient,
     private val json: Json,
 ) {
-    suspend fun search(query: String): List<Place> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, bias: GeoPoint? = null): List<Place> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 3) return@withContext emptyList()
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val biasQuery = if (bias != null) "&lat=${bias.latitude}&lon=${bias.longitude}" else ""
         val req = Request.Builder()
-            .url("https://photon.komoot.io/api/?q=$encoded&limit=5")
+            .url("https://photon.komoot.io/api/?q=$encoded$biasQuery&limit=5")
             .get()
             .build()
         runCatching {

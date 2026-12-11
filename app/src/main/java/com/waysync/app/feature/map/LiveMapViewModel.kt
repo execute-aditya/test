@@ -3,6 +3,7 @@ package com.waysync.app.feature.map
 import androidx.lifecycle.ViewModel
 import com.waysync.app.BuildConfig
 import com.waysync.app.core.network.OutgoingLocationFrame
+import com.waysync.app.core.network.PhotonPlaceSearch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -54,6 +55,7 @@ class LiveMapViewModel @Inject constructor(
     private val safetyRepo: SafetyRepository,
     private val tripSession: TripSession,
     private val navigationEngine: TurnByTurnNavigationEngine,
+    private val photonSearch: PhotonPlaceSearch? = null,
 ) : ViewModel() {
 
     val sessionState: StateFlow<TripSessionState> = tripSession.state
@@ -276,6 +278,27 @@ class LiveMapViewModel @Inject constructor(
             runCatching { tripRepo.setTripStatus(tripId, TripStatus.COMPLETED) }
                 .onFailure { error.value = "Unable to end trip. Check your connection or trip role." }
         }
+    }
+
+    private val _syncPlaceSuggestions = MutableStateFlow<List<Place>>(emptyList())
+    val syncPlaceSuggestions: StateFlow<List<Place>> = _syncPlaceSuggestions.asStateFlow()
+    private var syncSearchJob: Job? = null
+
+    fun searchSyncPlaces(query: String) {
+        syncSearchJob?.cancel()
+        if (query.trim().length < 3 || photonSearch == null) {
+            _syncPlaceSuggestions.value = emptyList()
+            return
+        }
+        syncSearchJob = viewModelScope.launch {
+            delay(250)
+            _syncPlaceSuggestions.value = photonSearch.search(query, tripSession.state.value.lastPoint)
+        }
+    }
+
+    fun clearSyncPlaceSuggestions() {
+        syncSearchJob?.cancel()
+        _syncPlaceSuggestions.value = emptyList()
     }
 
     fun addSyncPoint(tripId: String, name: String, location: GeoPoint, onAdded: () -> Unit) {

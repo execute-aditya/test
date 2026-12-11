@@ -1,6 +1,7 @@
 package com.waysync.app.core.designsystem
 
 import android.graphics.Color as AndroidColor
+import android.location.Location
 import android.os.Bundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -63,6 +64,9 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -268,6 +272,16 @@ private fun MapLibreOpenFreeMapSurface(
 
             map.setStyle(Style.Builder().fromUri(OPENFREEMAP_LIBERTY_STYLE)) { style ->
                 ensureOverlayLayers(style)
+                runCatching {
+                    val lc = map.locationComponent
+                    val opts = LocationComponentActivationOptions.builder(context, style)
+                        .useDefaultLocationEngine(false)
+                        .build()
+                    lc.activateLocationComponent(opts)
+                    lc.isLocationComponentEnabled = true
+                    lc.cameraMode = if (followUser) CameraMode.TRACKING else CameraMode.NONE
+                    lc.renderMode = RenderMode.COMPASS
+                }
                 styleLoaded = true
             }
         }
@@ -282,7 +296,22 @@ private fun MapLibreOpenFreeMapSurface(
 
     LaunchedEffect(styleLoaded, followUser, isNavigating, userLocation, userBearingDeg) {
         val map = mapRef ?: return@LaunchedEffect
-        if (!styleLoaded || !followUser || userLocation == null) return@LaunchedEffect
+        if (!styleLoaded || userLocation == null) return@LaunchedEffect
+        runCatching {
+            val lc = map.locationComponent
+            if (lc.isLocationComponentActivated) {
+                val loc = Location("waysync-gps").apply {
+                    latitude = userLocation.latitude
+                    longitude = userLocation.longitude
+                    bearing = userBearingDeg
+                    accuracy = 5f
+                    time = System.currentTimeMillis()
+                }
+                lc.forceLocationUpdate(loc)
+                lc.cameraMode = if (followUser) CameraMode.TRACKING else CameraMode.NONE
+            }
+        }
+        if (!followUser) return@LaunchedEffect
         val cam = if (isNavigating) {
             CameraPosition.Builder()
                 .target(LatLng(userLocation.latitude, userLocation.longitude))

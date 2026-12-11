@@ -45,12 +45,6 @@ private val activities = listOf(
     "Outing",
 )
 
-private val presetPlaces = listOf(
-    "Tiger Point, Lonavala" to GeoPoint(18.694, 73.376),
-    "Matheran" to GeoPoint(18.984, 73.271),
-    "Alibaug Beach" to GeoPoint(18.641, 72.872),
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewTripScreen(
@@ -58,7 +52,10 @@ fun NewTripScreen(
     groups: List<Group>,
     onGroupSelected: (String) -> Unit,
     onNameChange: (String) -> Unit,
-    onDestinationChange: (String, GeoPoint) -> Unit,
+    onOriginChange: (String, GeoPoint?) -> Unit = { _, _ -> },
+    onSelectOriginSuggestion: (com.waysync.app.core.model.Place) -> Unit = {},
+    onUseCurrentOrigin: () -> Unit = {},
+    onDestinationChange: (String, GeoPoint?) -> Unit,
     onSelectSuggestion: (com.waysync.app.core.model.Place) -> Unit = {},
     onActivityChange: (String) -> Unit,
     onModeChange: (TravelMode) -> Unit,
@@ -127,27 +124,57 @@ fun NewTripScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Origin", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
-                    Surface(
+                    OutlinedTextField(
+                        value = uiState.originName,
+                        onValueChange = { onOriginChange(it, null) },
                         modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Search starting point or use GPS") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = WaySyncColors.Primary)
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = onUseCurrentOrigin) {
+                                Icon(Icons.Rounded.MyLocation, contentDescription = "Use Current Location", tint = WaySyncColors.Primary)
+                            }
+                        },
                         shape = MaterialTheme.shapes.small,
-                        color = WaySyncColors.Surface,
-                        border = BorderStroke(1.dp, WaySyncColors.Border),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        colors = waySyncFieldColors(),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (uiState.originSuggestions.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = WaySyncColors.Surface,
+                            border = BorderStroke(1.dp, WaySyncColors.Border),
+                            shadowElevation = 2.dp,
                         ) {
-                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = WaySyncColors.Primary, modifier = Modifier.size(18.dp))
-                            Text(uiState.originName, style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.Text)
+                            Column {
+                                uiState.originSuggestions.forEachIndexed { idx, place ->
+                                    if (idx > 0) HorizontalDivider(color = WaySyncColors.Border)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectOriginSuggestion(place) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = WaySyncColors.SecondaryText, modifier = Modifier.size(16.dp))
+                                        Text(place.name, style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.Text)
+                                    }
+                                }
+                            }
                         }
                     }
                     Text("Destination", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
                     OutlinedTextField(
                         value = uiState.destinationName,
-                        onValueChange = { onDestinationChange(it, uiState.destinationLocation) },
+                        onValueChange = { onDestinationChange(it, null) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
+                        placeholder = { Text("Search destination (e.g. Nashik)") },
                         leadingIcon = {
                             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = WaySyncColors.Primary)
                         },
@@ -181,28 +208,9 @@ fun NewTripScreen(
                             }
                         }
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        presetPlaces.forEach { (name, pt) ->
-                            val selected = uiState.destinationName == name
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) WaySyncColors.PrimaryTint else WaySyncColors.Surface,
-                                border = BorderStroke(1.dp, if (selected) WaySyncColors.Primary else WaySyncColors.Border),
-                                onClick = { onDestinationChange(name, pt) },
-                            ) {
-                                Text(
-                                    text = name,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) WaySyncColors.Primary else WaySyncColors.SecondaryText,
-                                )
-                            }
-                        }
+                    if (uiState.destinationName.isNotBlank()) {
+                        DestinationPreviewCard(uiState.destinationName)
                     }
-                    DestinationPreviewCard(uiState.destinationName)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

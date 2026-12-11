@@ -3,6 +3,7 @@ package com.waysync.app.feature.map
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -10,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,21 +21,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.waysync.app.core.designsystem.*
 import com.waysync.app.core.model.GeoPoint
+import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.Trip
 import com.waysync.app.feature.auth.waySyncFieldColors
 import java.time.Instant
-
-private val syncSuggestions = listOf(
-    "Khopoli Chai Stop" to GeoPoint(18.794, 73.314),
-    "Expressway Food Mall" to GeoPoint(18.820, 73.290),
-    "Lonavala Bypass" to GeoPoint(18.746, 73.344),
-)
 
 @Composable
 fun AddSyncPointScreen(
     trip: Trip?,
     onAddSyncPoint: (String, GeoPoint) -> Unit,
     onBack: () -> Unit,
+    currentLocation: GeoPoint? = null,
+    suggestions: List<Place> = emptyList(),
+    onSearchQuery: (String) -> Unit = {},
+    onClearSuggestions: () -> Unit = {},
 ) {
     if (trip == null) {
         Surface(color = WaySyncColors.Background) {
@@ -45,8 +46,8 @@ fun AddSyncPointScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("Khopoli Chai Stop") }
-    var location by remember { mutableStateOf(GeoPoint(18.794, 73.314)) }
+    var name by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf(currentLocation ?: trip.destination.location) }
     var radiusMeters by remember { mutableFloatStateOf(75f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -57,8 +58,13 @@ fun AddSyncPointScreen(
                 destination = trip.destination,
                 onMemberClick = {},
                 syncPoint = trip.activeSyncPoint,
+                userLocation = currentLocation,
+                onMapLongClick = { pt ->
+                    location = pt
+                    if (name.isBlank()) name = "Pinned Stop"
+                },
             )
-            Box(Modifier.fillMaxSize().background(WaySyncColors.Text.copy(alpha = 0.45f)))
+            Box(Modifier.fillMaxSize().background(WaySyncColors.Text.copy(alpha = 0.25f)))
         }
 
         Surface(
@@ -96,47 +102,82 @@ fun AddSyncPointScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = {
                             searchQuery = it
-                            if (it.isNotBlank()) name = it
+                            onSearchQuery(it)
+                            if (it.isNotBlank() && name.isBlank()) name = it
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search a place", color = WaySyncColors.Disabled) },
+                        placeholder = { Text("Search any real place", color = WaySyncColors.Disabled) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = WaySyncColors.SecondaryText) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         colors = waySyncFieldColors(),
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp), tint = WaySyncColors.Sync)
-                        Text("or pick a suggested stop", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        syncSuggestions.forEach { (placeName, pt) ->
-                            val selected = name == placeName
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) WaySyncColors.PrimaryTint else WaySyncColors.Background,
-                                border = BorderStroke(1.dp, if (selected) WaySyncColors.Primary else WaySyncColors.Border),
-                                onClick = {
-                                    name = placeName
-                                    location = pt
-                                },
-                            ) {
-                                Text(
-                                    text = placeName.substringBefore(" "),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) WaySyncColors.Primary else WaySyncColors.Text,
-                                )
+                    if (suggestions.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = WaySyncColors.Surface,
+                            border = BorderStroke(1.dp, WaySyncColors.Border),
+                        ) {
+                            Column {
+                                suggestions.forEachIndexed { idx, place ->
+                                    if (idx > 0) HorizontalDivider(color = WaySyncColors.Border)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                name = place.name
+                                                location = place.location
+                                                searchQuery = place.name
+                                                onClearSuggestions()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp), tint = WaySyncColors.Primary)
+                                        Text(place.name, style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.Text)
+                                    }
+                                }
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (currentLocation != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = WaySyncColors.PrimaryTint,
+                                border = BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.4f)),
+                                onClick = {
+                                    location = currentLocation
+                                    if (name.isBlank()) name = "Current Stop"
+                                    onClearSuggestions()
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp), tint = WaySyncColors.Primary)
+                                    Text("Use My Current Location", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.Primary)
+                                }
+                            }
+                        }
+                        Text(
+                            text = "or long-press map",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.SecondaryText,
+                        )
                     }
                 }
 

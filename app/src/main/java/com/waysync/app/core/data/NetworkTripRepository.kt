@@ -164,15 +164,7 @@ class NetworkTripRepository(
                     emptyList()
                 }
             }
-            val early = withTimeoutOrNull(1_500L) { request.await() }
-            if (early.isNullOrEmpty() && cached.isEmpty()) {
-                val trip = tripList.value.firstOrNull { it.id == tripId }
-                val local = trip?.routes.orEmpty().filter {
-                    it.userId == userId && it.mode == mode && (!load.avoidTolls || !it.hasTolls)
-                }
-                publishRoutes(key, load, local.ifEmpty { trip?.let { listOf(it.preview(key)) }.orEmpty() })
-            }
-            val remote = early ?: request.await()
+            val remote = request.await()
             if (remote.isNotEmpty() && (userFlow == null || userFlow.value?.id == userId)) {
                 localCache.saveRouteOptions(tripId, cacheKey, remote)
                 publishRoutes(key, load, remote.map { it.toDomain() })
