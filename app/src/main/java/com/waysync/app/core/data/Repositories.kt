@@ -47,6 +47,7 @@ interface TripRepository {
     suspend fun setTripStatus(tripId: String, status: TripStatus)
     suspend fun leaveTrip(tripId: String)
     suspend fun addSyncPoint(tripId: String, place: Place, meetAt: Instant): SyncPoint
+    suspend fun clearSyncPoint(tripId: String, syncPointId: String) {}
     suspend fun markArrived(tripId: String, syncPointId: String, userId: String)
 }
 

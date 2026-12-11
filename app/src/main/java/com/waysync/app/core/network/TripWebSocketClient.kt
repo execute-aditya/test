@@ -54,7 +54,29 @@ data class LiveMemberUpdate(
 )
 
 sealed interface TripWsEvent {
-    data class SyncPointAdded(val tripId: String, val point: SyncPointDto) : TripWsEvent
+    data class SyncPointAdded(
+        val tripId: String,
+        val point: SyncPointDto,
+        val userName: String? = null,
+    ) : TripWsEvent
+    data class SyncPointArrived(
+        val tripId: String,
+        val syncPointId: String,
+        val syncPointName: String,
+        val userId: String,
+        val userName: String?,
+        val arrivedUserIds: Set<String>,
+    ) : TripWsEvent
+    data class SyncPointRegrouped(
+        val tripId: String,
+        val syncPointId: String,
+        val syncPointName: String,
+        val arrivedUserIds: Set<String>,
+    ) : TripWsEvent
+    data class SyncPointCleared(
+        val tripId: String,
+        val syncPointId: String,
+    ) : TripWsEvent
     data class Ended(val tripId: String) : TripWsEvent
     data class Snapshot(val tripId: String, val members: List<LiveMemberUpdate>) : TripWsEvent
     data class MemberLocation(val tripId: String, val update: LiveMemberUpdate) : TripWsEvent
@@ -204,8 +226,32 @@ class TripWebSocketClient @Inject constructor(
         when (type) {
             "trip_ended" -> TripWsEvent.Ended(tripId)
             "sync_point_added" -> TripWsEvent.SyncPointAdded(
-                tripId, json.decodeFromJsonElement(SyncPointDto.serializer(), obj.getValue("sync_point")),
+                tripId = tripId,
+                point = json.decodeFromJsonElement(SyncPointDto.serializer(), obj.getValue("sync_point")),
+                userName = obj["user_name"]?.jsonPrimitive?.content,
             )
+            "sync_point_arrived" -> {
+                val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
+                val spName = obj["sync_point_name"]?.jsonPrimitive?.content ?: "Sync Point"
+                val userId = obj["user_id"]?.jsonPrimitive?.content.orEmpty()
+                val userName = obj["user_name"]?.jsonPrimitive?.content
+                val arrived = obj["arrived_user_ids"]?.jsonArray?.mapNotNull {
+                    it.jsonPrimitive.content
+                }?.toSet().orEmpty()
+                TripWsEvent.SyncPointArrived(tripId, spId, spName, userId, userName, arrived)
+            }
+            "sync_point_regrouped" -> {
+                val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
+                val spName = obj["sync_point_name"]?.jsonPrimitive?.content ?: "Sync Point"
+                val arrived = obj["arrived_user_ids"]?.jsonArray?.mapNotNull {
+                    it.jsonPrimitive.content
+                }?.toSet().orEmpty()
+                TripWsEvent.SyncPointRegrouped(tripId, spId, spName, arrived)
+            }
+            "sync_point_cleared" -> {
+                val spId = obj["sync_point_id"]?.jsonPrimitive?.content ?: return null
+                TripWsEvent.SyncPointCleared(tripId, spId)
+            }
             "room_state", "snapshot" -> {
                 val members = obj["members"]?.jsonArray?.mapNotNull { el ->
                     parseMember(el.jsonObject)

@@ -207,6 +207,7 @@ class TurnByTurnNavigationEngine private constructor(
     private var consecutiveOffRouteCount: Int = 0
     private var activeMode: TravelMode = TravelMode.MOTORCYCLE
     private var savedTripRoute: RouteOption? = null
+    private val spokenThresholds = mutableMapOf<Int, MutableSet<Int>>()
 
     fun startSosNavigation(trip: Trip, currentUserId: String, target: Place) {
         if (savedTripRoute == null) {
@@ -291,6 +292,7 @@ class TurnByTurnNavigationEngine private constructor(
         tripSession.setSimulating(false)
         lastRerouteAtMillis = 0L
         consecutiveOffRouteCount = 0
+        spokenThresholds.clear()
 
         val firstStep = baseRoute.steps.firstOrNull()
         val firstDist = firstStep?.let { NavigationMath.distanceMeters(initialPos, it.endLocation).toInt() }
@@ -339,7 +341,19 @@ class TurnByTurnNavigationEngine private constructor(
         }
 
         if (advanced && !current.isVoiceMuted) {
-            speaker.speak(step.instruction)
+            if (stepIdx == steps.lastIndex && distToTurn <= STEP_ADVANCE_RADIUS_M) {
+                if (spokenThresholds.getOrPut(stepIdx) { mutableSetOf() }.add(35)) {
+                    speaker.speak("You have arrived at ${current.targetTitle}")
+                }
+            } else {
+                spokenThresholds.getOrPut(stepIdx) { mutableSetOf() }.add(35)
+                speaker.speak(step.instruction)
+            }
+        } else if (!current.isVoiceMuted) {
+            val upcomingIdx = (stepIdx + 1).coerceAtMost(steps.lastIndex)
+            val upcomingStep = steps[upcomingIdx]
+            val isFinal = upcomingIdx == steps.lastIndex
+            speakForThreshold(upcomingIdx, upcomingStep, distToTurn, isFinal, current.targetTitle)
         }
 
         val tailDistance = (stepIdx + 1 until steps.size).sumOf { steps[it].distanceMeters }
@@ -505,13 +519,40 @@ class TurnByTurnNavigationEngine private constructor(
         }
     }
 
+    private fun speakForThreshold(
+        stepIdx: Int,
+        upcomingStep: RouteStep,
+        distToTurn: Int,
+        isFinalStep: Boolean,
+        targetTitle: String,
+    ) {
+        val threshold = when {
+            distToTurn <= 35 -> 35
+            distToTurn <= 150 -> 150
+            distToTurn <= 500 -> 500
+            else -> return
+        }
+        val bucket = spokenThresholds.getOrPut(stepIdx) { mutableSetOf() }
+        if (!bucket.add(threshold)) return
+        val spoken = when {
+            isFinalStep && threshold == 35 -> "You have arrived at $targetTitle"
+            upcomingStep.maneuver == "SYNC_POINT" || upcomingStep.instruction.startsWith("Arriving at Sync Point:") -> {
+                val cueDist = if (distToTurn <= 110) 100 else threshold
+                "In $cueDist meters, ${upcomingStep.instruction.replaceFirstChar { it.lowercase() }}"
+            }
+            threshold == 35 -> upcomingStep.instruction
+            else -> "In $threshold meters, ${upcomingStep.instruction.replaceFirstChar { it.lowercase() }}"
+        }
+        speaker.speak(spoken)
+    }
+
     private fun formatEta(remainingSeconds: Int): String {
         val arrival = Instant.now().plusSeconds(remainingSeconds.toLong())
         return ETA_FORMATTER.format(arrival.atZone(ZoneId.systemDefault()))
     }
 
     companion object {
-        const val STEP_ADVANCE_RADIUS_M = 30.0
+        const val STEP_ADVANCE_RADIUS_M = 35.0
         const val OFF_ROUTE_THRESHOLD_M = 65.0
         const val REROUTE_COOLDOWN_MS = 10_000L
         private val ETA_FORMATTER = DateTimeFormatter.ofPattern("h:mm a", Locale.US)

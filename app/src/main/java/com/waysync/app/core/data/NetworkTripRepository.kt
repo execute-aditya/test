@@ -129,12 +129,20 @@ class NetworkTripRepository(
         mode: TravelMode,
         origin: GeoPoint,
     ): List<RouteOption> {
-        val dtos = api.getRouteOptions(
+        val waypoints = tripList.value.firstOrNull { it.id == tripId }
+            ?.syncPoints.orEmpty()
+            .filter { it.status != SyncStatus.CLOSED }
+            .sortedBy { it.orderIndex }
+            .map { WaypointDto(it.place.location.latitude, it.place.location.longitude, it.place.name) }
+        val dtos = api.postRouteOptions(
             tripId = tripId,
-            mode = mode.name,
-            avoidTolls = false,
-            originLat = origin.latitude,
-            originLng = origin.longitude,
+            body = RouteOptionsRequestDto(
+                mode = mode.name,
+                avoidTolls = false,
+                originLat = origin.latitude,
+                originLng = origin.longitude,
+                waypoints = waypoints,
+            ),
         )
         val routes = dtos.map { it.toDomain() }
         if (routes.isNotEmpty()) {
@@ -302,6 +310,18 @@ class NetworkTripRepository(
         } }
     }
 
+    override suspend fun clearSyncPoint(tripId: String, syncPointId: String) {
+        tripList.update { trips ->
+            trips.map { trip ->
+                if (trip.id != tripId) trip
+                else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                    if (sp.id == syncPointId) sp.copy(status = SyncStatus.CLOSED) else sp
+                })
+            }
+        }
+        runCatching { api.deleteSyncPoint(syncPointId) }
+    }
+
     override suspend fun markArrived(tripId: String, syncPointId: String, userId: String) {
         tripList.value = tripList.value.map { trip ->
             if (trip.id != tripId) trip
@@ -465,6 +485,45 @@ class NetworkTripRepository(
                                 prev?.copy(arrivedAt = prev.arrivedAt ?: now) ?: SyncArrival(now, now)
                             },
                         )
+                    })
+                } }
+            }
+            is TripWsEvent.SyncPointArrived -> {
+                val now = Instant.now()
+                tripList.update { trips -> trips.map { trip ->
+                    if (trip.id != event.tripId) trip
+                    else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                        if (sp.id != event.syncPointId) sp
+                        else sp.copy(
+                            arrivals = sp.arrivals + event.arrivedUserIds.associateWith { uid ->
+                                val prev = sp.arrivals[uid]
+                                prev?.copy(arrivedAt = prev.arrivedAt ?: now) ?: SyncArrival(now, now)
+                            },
+                        )
+                    })
+                } }
+            }
+            is TripWsEvent.SyncPointRegrouped -> {
+                val now = Instant.now()
+                tripList.update { trips -> trips.map { trip ->
+                    if (trip.id != event.tripId) trip
+                    else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                        if (sp.id != event.syncPointId) sp
+                        else sp.copy(
+                            status = SyncStatus.CLOSED,
+                            arrivals = sp.arrivals + event.arrivedUserIds.associateWith { uid ->
+                                val prev = sp.arrivals[uid]
+                                prev?.copy(arrivedAt = prev.arrivedAt ?: now) ?: SyncArrival(now, now)
+                            },
+                        )
+                    })
+                } }
+            }
+            is TripWsEvent.SyncPointCleared -> {
+                tripList.update { trips -> trips.map { trip ->
+                    if (trip.id != event.tripId) trip
+                    else trip.copy(syncPoints = trip.syncPoints.map { sp ->
+                        if (sp.id == event.syncPointId) sp.copy(status = SyncStatus.CLOSED) else sp
                     })
                 } }
             }

@@ -20,9 +20,12 @@ class RouteCache:
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool,
+        waypoints: list[GeoCoord] | None = None,
     ) -> str:
+        wp_part = ";".join(f"{round(w.lat, 3)},{round(w.lng, 3)}" for w in (waypoints or []))
         return (
             f"route:{round(origin.lat, 3)},{round(origin.lng, 3)}:"
+            f"{wp_part}:"
             f"{round(destination.lat, 3)},{round(destination.lng, 3)}:"
             f"{mode.upper()}:tolls={int(avoid_tolls)}"
         )

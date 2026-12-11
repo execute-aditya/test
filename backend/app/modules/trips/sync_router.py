@@ -40,8 +40,7 @@ async def create_sync_point(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> SyncPointResponse:
-    trip, gm = await _get_trip_and_check_member(db, trip_id, current_user.id)
-    await _require_lead_or_admin(db, trip, gm, current_user.id)
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
 
     existing = (
         await db.execute(select(SyncPoint).where(SyncPoint.trip_id == trip.id))
@@ -61,7 +60,11 @@ async def create_sync_point(
     await db.refresh(sp)
     response = await _to_sync_response(db, sp)
     await location_store.broadcast(trip.id, {
-        "v": 1, "type": "sync_point_added", "trip_id": trip.id,
+        "v": 1,
+        "type": "sync_point_added",
+        "trip_id": trip.id,
+        "user_id": current_user.id,
+        "user_name": current_user.name,
         "sync_point": response.model_dump(mode="json"),
     })
     return response
@@ -93,7 +96,15 @@ async def update_sync_point(
 
     await db.commit()
     await db.refresh(sp)
-    return await _to_sync_response(db, sp)
+    response = await _to_sync_response(db, sp)
+    if sp.status == "CLOSED":
+        await location_store.broadcast(trip.id, {
+            "v": 1,
+            "type": "sync_point_cleared",
+            "trip_id": trip.id,
+            "sync_point_id": sp.id,
+        })
+    return response
 
 
 @router.delete("/sync-points/{sync_point_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -105,7 +116,14 @@ async def delete_sync_point(
     sp = (await db.execute(select(SyncPoint).where(SyncPoint.id == sync_point_id))).scalar_one_or_none()
     if sp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync point not found")
-    trip, gm = await _get_trip_and_check_member(db, sp.trip_id, current_user.id)
-    await _require_lead_or_admin(db, trip, gm, current_user.id)
+    trip, _ = await _get_trip_and_check_member(db, sp.trip_id, current_user.id)
+    trip_id = sp.trip_id
+    sp_id = sp.id
     await db.delete(sp)
     await db.commit()
+    await location_store.broadcast(trip_id, {
+        "v": 1,
+        "type": "sync_point_cleared",
+        "trip_id": trip_id,
+        "sync_point_id": sp_id,
+    })

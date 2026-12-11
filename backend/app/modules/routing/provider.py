@@ -50,6 +50,8 @@ class RoutingProvider(Protocol):
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool = False,
+        waypoints: list[GeoCoord] | None = None,
+        waypoint_labels: list[str] | None = None,
     ) -> list[RouteCandidate]: ...
 
     async def get_eta(

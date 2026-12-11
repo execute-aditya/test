@@ -28,6 +28,20 @@ class RouteOptionResponse(BaseModel):
     steps: list[RouteStepResponse] = []
 
 
+class WaypointInput(BaseModel):
+    lat: float
+    lng: float
+    label: str = "Sync Point"
+
+
+class RouteOptionsRequest(BaseModel):
+    mode: str | None = None
+    avoid_tolls: bool = False
+    origin_lat: float | None = None
+    origin_lng: float | None = None
+    waypoints: list[WaypointInput] = []
+
+
 class SelectRouteRequest(BaseModel):
     id: str | None = None
     mode: str = "MOTORCYCLE"

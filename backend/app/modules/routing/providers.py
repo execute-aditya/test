@@ -56,8 +56,8 @@ def _build_synthetic_steps(
         route_name.removeprefix("Via ").strip() or "Main Corridor",
         "Station Link Rd",
         "Bypass Junction",
-        "Khopoli Exit",
-        "Ghat Approach Rd",
+        "Highway Exit",
+        "Mountain Approach Rd",
         "Destination",
     ]
     steps: list[RouteStep] = []
@@ -138,31 +138,44 @@ class FallbackRoutingProvider(RoutingProvider):
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool = False,
+        waypoints: list[GeoCoord] | None = None,
+        waypoint_labels: list[str] | None = None,
     ) -> list[RouteCandidate]:
         m = mode.upper()
-        straight_m = _haversine_meters(origin, destination)
+        pts_chain = [origin, *(waypoints or []), destination]
+        straight_m = sum(
+            _haversine_meters(pts_chain[i], pts_chain[i + 1])
+            for i in range(len(pts_chain) - 1)
+        )
         speed = _speed_mps(m)
         mid_lat = (origin.lat + destination.lat) / 2.0
         mid_lng = (origin.lng + destination.lng) / 2.0
 
         direct_dist = int(straight_m * 1.18)
         direct_dur = max(300, int(direct_dist / speed))
-        direct_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat, mid_lng), destination)
+        if waypoints:
+            direct_pts = pts_chain
+        else:
+            direct_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat, mid_lng), destination)
 
         scenic_dist = int(straight_m * 1.32)
         scenic_dur = max(360, int(scenic_dist / (speed * 0.94)))
-        scenic_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination)
-        scenic_name = "Alternative route" if m != "WALKING" else "Scenic trail"
+        scenic_pts = (
+            [origin, *(waypoints or []), destination]
+            if waypoints
+            else _interpolate_waypoints(origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination)
+        )
+        scenic_name = "Shortest / Alternate" if m != "WALKING" else "Scenic trail"
 
         tasks = [
-            self._build_candidate("Direct route", m, direct_pts, direct_dist, direct_dur, False),
+            self._build_candidate("Fastest route", m, direct_pts, direct_dist, direct_dur, False),
         ]
-        if m == "CAR" and not avoid_tolls:
+        if m == "CAR" and not avoid_tolls and not waypoints:
             toll_dist = int(straight_m * 1.24)
             toll_dur = max(280, int(toll_dist / (speed * 1.12)))
             toll_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat - 0.018, mid_lng - 0.015), destination)
             tasks.append(
-                self._build_candidate("Expressway route", m, toll_pts, toll_dist, toll_dur, True),
+                self._build_candidate("No Toll / Secondary", m, toll_pts, toll_dist, toll_dur, True),
             )
         tasks.append(
             self._build_candidate(scenic_name, m, scenic_pts, scenic_dist, scenic_dur, False),
@@ -188,9 +201,11 @@ class GoogleRoutesProvider(RoutingProvider):
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool = False,
+        waypoints: list[GeoCoord] | None = None,
+        waypoint_labels: list[str] | None = None,
     ) -> list[RouteCandidate]:
         if not self._api_key:
-            return await self._fallback.get_routes(origin, destination, mode, avoid_tolls)
+            return await self._fallback.get_routes(origin, destination, mode, avoid_tolls, waypoints, waypoint_labels)
 
         m = mode.upper()
         google_mode = {
@@ -330,9 +345,11 @@ class OpenRouteServiceProvider(RoutingProvider):
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool = False,
+        waypoints: list[GeoCoord] | None = None,
+        waypoint_labels: list[str] | None = None,
     ) -> list[RouteCandidate]:
         if not self._api_key:
-            return await self._fallback.get_routes(origin, destination, mode, avoid_tolls)
+            return await self._fallback.get_routes(origin, destination, mode, avoid_tolls, waypoints, waypoint_labels)
 
         m = mode.upper()
         profile = {
@@ -460,7 +477,25 @@ class OSRMProvider(RoutingProvider):
         return "STRAIGHT"
 
     @staticmethod
-    def _format_instruction(maneuver: str, road: str) -> str:
+    def _format_road_name(name: str | None, ref: str | None) -> str:
+        clean_name = (name or "").strip()
+        clean_ref = (ref or "").strip()
+        if clean_name.lower() in {"unnamed road", "unnamed"}:
+            clean_name = ""
+        if clean_name and clean_ref and clean_ref not in clean_name:
+            return f"{clean_name} ({clean_ref})"
+        return clean_name or clean_ref
+
+    @staticmethod
+    def _ordinal(n: int) -> str:
+        if 10 <= (n % 100) <= 20:
+            suffix = "th"
+        else:
+            suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return f"{n}{suffix}"
+
+    @staticmethod
+    def _format_instruction(maneuver: str, road: str, exit_num: int | None = None) -> str:
         street = road.strip() or "the road"
         if maneuver == "DEPART":
             return f"Head onto {street}"
@@ -475,6 +510,8 @@ class OSRMProvider(RoutingProvider):
         if maneuver == "KEEP_RIGHT":
             return f"Keep right onto {street}"
         if maneuver == "ROUNDABOUT":
+            if exit_num and exit_num > 0:
+                return f"Take the {OSRMProvider._ordinal(exit_num)} exit at the roundabout onto {street}"
             return f"At the roundabout, take exit onto {street}"
         return f"Continue onto {street}"
 
@@ -484,15 +521,19 @@ class OSRMProvider(RoutingProvider):
         destination: GeoCoord,
         mode: str,
         avoid_tolls: bool = False,
+        waypoints: list[GeoCoord] | None = None,
+        waypoint_labels: list[str] | None = None,
     ) -> list[RouteCandidate]:
         m = mode.upper()
         profile = {
-            "BICYCLE": "bike",
+            "BICYCLE": "cycling",
             "WALKING": "foot",
         }.get(m, "driving")
+        all_points = [origin, *(waypoints or []), destination]
+        coords_str = ";".join(f"{pt.lng},{pt.lat}" for pt in all_points)
         url = (
             f"https://router.project-osrm.org/route/v1/{profile}/"
-            f"{origin.lng},{origin.lat};{destination.lng},{destination.lat}"
+            f"{coords_str}"
             "?overview=full&geometries=polyline&steps=true&alternatives=true"
         )
         try:
@@ -501,38 +542,66 @@ class OSRMProvider(RoutingProvider):
                 resp.raise_for_status()
                 data = resp.json()
 
-            routes = data.get("routes", [])[:3]
+            routes = data.get("routes", [])
             if not routes:
                 raise ValueError("No OSRM routes returned")
 
-            labels = ["Fastest", "Balanced", "Alternative"]
-            out: list[RouteCandidate] = []
-            for idx, rt in enumerate(routes):
+            rank_labels = ["Fastest", "Shortest / Alternate", "No Toll / Secondary"]
+            candidates: list[RouteCandidate] = []
+            for rt in routes:
                 poly = rt.get("geometry", "")
                 dist_m = int(rt.get("distance", 0))
                 dur_s = int(rt.get("duration", 0))
-                steps: list[RouteStep] = []
-                raw_steps = []
-                for leg in rt.get("legs", []):
-                    raw_steps.extend(leg.get("steps", []))
+                if m == "WALKING" and dur_s > 0:
+                    dur_s = max(dur_s, int(dist_m / 1.4))
+                elif m == "BICYCLE" and dur_s > 0:
+                    dur_s = max(dur_s, int(dist_m / 5.2))
 
-                for s_idx, st in enumerate(raw_steps):
+                if any(
+                    abs(prev.distance_m - dist_m) < 50 and abs(prev.duration_s - dur_s) < 15
+                    for prev in candidates
+                ):
+                    continue
+
+                legs = rt.get("legs", [])
+                flat_steps: list[tuple[int, dict]] = []
+                for leg_idx, leg in enumerate(legs):
+                    for st in leg.get("steps", []):
+                        flat_steps.append((leg_idx, st))
+
+                steps: list[RouteStep] = []
+                corridor_roads: list[str] = []
+                for s_idx, (leg_idx, st) in enumerate(flat_steps):
                     maneuver_obj = st.get("maneuver", {})
+                    m_type = maneuver_obj.get("type", "")
+                    m_mod = maneuver_obj.get("modifier", "")
+                    m_exit = maneuver_obj.get("exit")
                     loc = maneuver_obj.get("location", [origin.lng, origin.lat])
                     next_loc = (
-                        raw_steps[s_idx + 1].get("maneuver", {}).get("location", [destination.lng, destination.lat])
-                        if s_idx + 1 < len(raw_steps)
+                        flat_steps[s_idx + 1][1].get("maneuver", {}).get("location", [destination.lng, destination.lat])
+                        if s_idx + 1 < len(flat_steps)
                         else [destination.lng, destination.lat]
                     )
-                    maneuver = self._map_maneuver(
-                        maneuver_obj.get("type", ""),
-                        maneuver_obj.get("modifier", ""),
-                    )
-                    road_name = st.get("name") or ""
+                    road_label = self._format_road_name(st.get("name"), st.get("ref"))
+                    if road_label and road_label not in corridor_roads:
+                        corridor_roads.append(road_label)
+
+                    if m_type.lower() == "arrive" and leg_idx < len(legs) - 1:
+                        wp_label = (
+                            waypoint_labels[leg_idx]
+                            if waypoint_labels and leg_idx < len(waypoint_labels)
+                            else "Sync Point"
+                        )
+                        maneuver = "SYNC_POINT"
+                        instruction = f"Arriving at Sync Point: {wp_label}"
+                    else:
+                        maneuver = self._map_maneuver(m_type, m_mod)
+                        instruction = self._format_instruction(maneuver, road_label, m_exit)
+
                     steps.append(
                         RouteStep(
                             step_index=s_idx,
-                            instruction=self._format_instruction(maneuver, road_name),
+                            instruction=instruction,
                             maneuver=maneuver,
                             distance_m=int(st.get("distance", 0)),
                             duration_s=int(st.get("duration", 0)),
@@ -544,15 +613,19 @@ class OSRMProvider(RoutingProvider):
                     )
 
                 if not steps and poly:
-                    steps = _build_synthetic_steps(decode_polyline(poly), dist_m, dur_s, labels[idx], m)
+                    steps = _build_synthetic_steps(decode_polyline(poly), dist_m, dur_s, "Fastest route", m)
 
-                leg_summary = (rt.get("legs") or [{}])[0].get("summary", "").strip()
-                route_name = f"Via {leg_summary}" if leg_summary else f"{labels[idx]} route"
-
-                out.append(
+                leg_summaries = [
+                    s.strip()
+                    for leg in legs
+                    for s in [leg.get("summary", "")]
+                    if s.strip() and s.strip().lower() not in {"unnamed road", "unnamed"}
+                ]
+                corridor = ", ".join(dict.fromkeys(leg_summaries)) or ", ".join(corridor_roads[:2])
+                candidates.append(
                     RouteCandidate(
                         id=f"osrm-{uuid4().hex[:8]}",
-                        name=route_name,
+                        name=corridor,
                         mode=m,
                         provider="osrm",
                         polyline=poly,
@@ -562,11 +635,33 @@ class OSRMProvider(RoutingProvider):
                         steps=steps,
                     )
                 )
+                if len(candidates) >= 3:
+                    break
+
+            candidates.sort(key=lambda c: c.duration_s)
+            out: list[RouteCandidate] = []
+            for idx, c in enumerate(candidates):
+                label = rank_labels[idx] if idx < len(rank_labels) else f"Option {idx + 1}"
+                title = f"{label} · Via {c.name}" if c.name else f"{label} route"
+                out.append(
+                    RouteCandidate(
+                        id=c.id,
+                        name=title,
+                        mode=c.mode,
+                        provider=c.provider,
+                        polyline=c.polyline,
+                        distance_m=c.distance_m,
+                        duration_s=c.duration_s,
+                        has_tolls=c.has_tolls,
+                        note=c.note,
+                        steps=c.steps,
+                    )
+                )
             if out:
                 return out
         except Exception:
             pass
-        return await self._fallback.get_routes(origin, destination, mode, avoid_tolls)
+        return await self._fallback.get_routes(origin, destination, mode, avoid_tolls, waypoints, waypoint_labels)
 
     async def get_eta(self, origin: GeoCoord, destination: GeoCoord, mode: str) -> EtaResult:
         routes = await self.get_routes(origin, destination, mode)

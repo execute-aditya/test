@@ -165,6 +165,9 @@ class NetworkRepositoriesTest {
             ))
         }
 
+        override suspend fun postRouteOptions(tripId: String, body: RouteOptionsRequestDto): List<RouteOptionDto> =
+            getRouteOptions(tripId, body.mode ?: "MOTORCYCLE", body.avoidTolls, body.originLat, body.originLng)
+
         override suspend fun selectRoute(tripId: String, body: SelectRouteRequestDto): TripDto = getTrip(tripId)
 
         override suspend fun createSyncPoint(tripId: String, body: CreateSyncPointRequestDto): SyncPointDto =

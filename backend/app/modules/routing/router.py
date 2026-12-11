@@ -4,11 +4,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.tables import Route, Trip, TripEvent, TripMember, User
+from app.models.tables import Route, SyncPoint, Trip, TripEvent, TripMember, User
 from app.modules.routing.cache import route_cache
 from app.modules.routing.provider import GeoCoord, RouteCandidate, decode_polyline
 from app.modules.routing.providers import _build_synthetic_steps, build_routing_provider
-from app.modules.routing.schemas import RouteOptionResponse, RouteStepResponse, SelectRouteRequest
+from app.modules.routing.schemas import (
+    RouteOptionResponse,
+    RouteOptionsRequest,
+    RouteStepResponse,
+    SelectRouteRequest,
+    WaypointInput,
+)
 from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
 from app.modules.trips.schemas import TripResponse
 
@@ -16,18 +22,17 @@ router = APIRouter(tags=["routing"])
 VALID_MODES = {"MOTORCYCLE", "CAR", "BICYCLE", "WALKING"}
 
 
-@router.get("/trips/{trip_id}/route-options", response_model=list[RouteOptionResponse])
-async def get_route_options(
-    trip_id: str,
-    mode: str | None = Query(default=None),
-    avoid_tolls: bool = Query(default=False),
-    origin_lat: float | None = Query(default=None),
-    origin_lng: float | None = Query(default=None),
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    settings: Settings = Depends(get_settings),
+async def _compute_route_options(
+    trip: Trip,
+    current_user: User,
+    db: AsyncSession,
+    settings: Settings,
+    mode: str | None,
+    avoid_tolls: bool,
+    origin_lat: float | None,
+    origin_lng: float | None,
+    explicit_waypoints: list[WaypointInput] | None = None,
 ) -> list[RouteOptionResponse]:
-    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
     if not mode:
         mode = await db.scalar(
             select(TripMember.travel_mode).where(
@@ -60,12 +65,29 @@ async def get_route_options(
             detail="Valid non-zero origin_lat and origin_lng are required",
         )
 
+    if explicit_waypoints is not None:
+        wp_coords = [GeoCoord(w.lat, w.lng) for w in explicit_waypoints]
+        wp_labels = [w.label for w in explicit_waypoints]
+    else:
+        sp_rows = (
+            await db.execute(
+                select(SyncPoint)
+                .where(
+                    SyncPoint.trip_id == trip.id,
+                    SyncPoint.status.in_(["ACTIVE", "UPCOMING"]),
+                )
+                .order_by(SyncPoint.order_index.asc())
+            )
+        ).scalars().all()
+        wp_coords = [GeoCoord(sp.lat, sp.lng) for sp in sp_rows]
+        wp_labels = [sp.name for sp in sp_rows]
+
     origin = GeoCoord(lat=origin_lat, lng=origin_lng)
     destination = GeoCoord(lat=trip.dest_lat, lng=trip.dest_lng)
-    cache_key = route_cache.make_key(origin, destination, chosen_mode, avoid_tolls)
+    cache_key = route_cache.make_key(origin, destination, chosen_mode, avoid_tolls, wp_coords)
     cached = await route_cache.get(cache_key, settings)
     # Saved selections have user-specific IDs and no toll metadata. Only cache provider results.
-    if cached is None and not avoid_tolls:
+    if cached is None and not avoid_tolls and not wp_coords:
         existing_rows = (
             await db.execute(
                 select(Route).where(
@@ -98,7 +120,14 @@ async def get_route_options(
             ]
     if cached is None:
         provider = build_routing_provider(settings)
-        cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
+        cached = await provider.get_routes(
+            origin,
+            destination,
+            chosen_mode,
+            avoid_tolls,
+            waypoints=wp_coords,
+            waypoint_labels=wp_labels,
+        )
         await route_cache.set(cache_key, cached, settings)
 
     return [
@@ -131,6 +160,52 @@ async def get_route_options(
         )
         for c in cached
     ]
+
+
+@router.get("/trips/{trip_id}/route-options", response_model=list[RouteOptionResponse])
+async def get_route_options(
+    trip_id: str,
+    mode: str | None = Query(default=None),
+    avoid_tolls: bool = Query(default=False),
+    origin_lat: float | None = Query(default=None),
+    origin_lng: float | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[RouteOptionResponse]:
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
+    return await _compute_route_options(
+        trip=trip,
+        current_user=current_user,
+        db=db,
+        settings=settings,
+        mode=mode,
+        avoid_tolls=avoid_tolls,
+        origin_lat=origin_lat,
+        origin_lng=origin_lng,
+    )
+
+
+@router.post("/trips/{trip_id}/route-options", response_model=list[RouteOptionResponse])
+async def post_route_options(
+    trip_id: str,
+    body: RouteOptionsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[RouteOptionResponse]:
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
+    return await _compute_route_options(
+        trip=trip,
+        current_user=current_user,
+        db=db,
+        settings=settings,
+        mode=body.mode,
+        avoid_tolls=body.avoid_tolls,
+        origin_lat=body.origin_lat,
+        origin_lng=body.origin_lng,
+        explicit_waypoints=body.waypoints or None,
+    )
 
 
 @router.put("/trips/{trip_id}/me/route", response_model=TripResponse)

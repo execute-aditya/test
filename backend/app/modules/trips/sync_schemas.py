@@ -6,7 +6,7 @@ class CreateSyncPointRequest(BaseModel):
     name: str = Field(min_length=1, max_length=140)
     lat: float
     lng: float
-    radius_m: int = Field(default=75, ge=15, le=1000)
+    radius_m: int = Field(default=100, ge=15, le=1000)
 
 
 class UpdateSyncPointRequest(BaseModel):

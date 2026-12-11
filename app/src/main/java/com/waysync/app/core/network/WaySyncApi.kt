@@ -208,6 +208,22 @@ data class RouteOptionDto(
 )
 
 @Serializable
+data class WaypointDto(
+    val lat: Double,
+    val lng: Double,
+    val label: String = "Sync Point",
+)
+
+@Serializable
+data class RouteOptionsRequestDto(
+    val mode: String? = null,
+    @SerialName("avoid_tolls") val avoidTolls: Boolean = false,
+    @SerialName("origin_lat") val originLat: Double? = null,
+    @SerialName("origin_lng") val originLng: Double? = null,
+    val waypoints: List<WaypointDto> = emptyList(),
+)
+
+@Serializable
 data class SelectRouteRequestDto(
     val id: String? = null,
     val mode: String,
@@ -222,7 +238,7 @@ data class CreateSyncPointRequestDto(
     val name: String,
     val lat: Double,
     val lng: Double,
-    @SerialName("radius_m") val radiusM: Int = 75,
+    @SerialName("radius_m") val radiusM: Int = 100,
 )
 
 @Serializable
@@ -398,6 +414,12 @@ interface WaySyncApi {
         @Query("avoid_tolls") avoidTolls: Boolean = false,
         @Query("origin_lat") originLat: Double? = null,
         @Query("origin_lng") originLng: Double? = null,
+    ): List<RouteOptionDto>
+
+    @POST("trips/{id}/route-options")
+    suspend fun postRouteOptions(
+        @Path("id") tripId: String,
+        @Body body: RouteOptionsRequestDto,
     ): List<RouteOptionDto>
 
     @PUT("trips/{id}/me/route")

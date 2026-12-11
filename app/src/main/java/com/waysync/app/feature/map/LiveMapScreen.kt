@@ -77,6 +77,10 @@ fun LiveMapScreen(
     onLocationGranted: () -> Unit = {},
     onDropSyncPoint: (String, com.waysync.app.core.model.GeoPoint) -> Unit = { _, _ -> },
     onClearSosNavigation: (Trip) -> Unit = {},
+    onPinSyncPointAhead: (Trip) -> Unit = {},
+    onDismissSeparation6km: () -> Unit = {},
+    onDismissSyncBanner: () -> Unit = {},
+    onResumeFromSyncPoint: (Trip, String) -> Unit = { _, _ -> },
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -223,6 +227,93 @@ fun LiveMapScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = WaySyncColors.Primary,
                         )
+                    }
+                }
+            }
+            val syncBanner = uiState.arrivedNotification ?: uiState.syncPointBanner
+            if (syncBanner != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.Surface,
+                    border = BorderStroke(1.dp, WaySyncColors.Sync.copy(alpha = 0.5f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp), tint = WaySyncColors.Sync)
+                            Text(
+                                text = syncBanner,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WaySyncColors.Text,
+                            )
+                        }
+                        IconButton(onClick = onDismissSyncBanner) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp), tint = WaySyncColors.SecondaryText)
+                        }
+                    }
+                }
+            }
+            if (uiState.regroupedSyncPoint != null) {
+                val sp = uiState.regroupedSyncPoint
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.PrimaryTint,
+                    border = BorderStroke(1.dp, WaySyncColors.Positive.copy(alpha = 0.6f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Everyone has regrouped!",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaySyncColors.Primary,
+                        )
+                        TextButton(onClick = { onResumeFromSyncPoint(trip, sp.id) }) {
+                            Text("Resume Trip", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = WaySyncColors.Primary)
+                        }
+                    }
+                }
+            }
+            if (uiState.showSeparationPrompt6km) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.Surface,
+                    border = BorderStroke(1.dp, WaySyncColors.Sync.copy(alpha = 0.6f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Group is more than 6 km apart — Pin a Sync Point ahead?",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.Text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onPinSyncPointAhead(trip) }) {
+                            Text("Pin Ahead", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = WaySyncColors.Primary)
+                        }
+                        IconButton(onClick = onDismissSeparation6km) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp), tint = WaySyncColors.SecondaryText)
+                        }
                     }
                 }
             }
@@ -554,6 +645,21 @@ fun LiveMapScreen(
                                 color = WaySyncColors.Primary,
                             )
                         }
+                    }
+                    if (uiState.memberSyncDistances.isNotEmpty()) {
+                        Text(
+                            text = uiState.memberSyncDistances.joinToString(" · ") { (name, meters) ->
+                                when {
+                                    meters <= 100 -> "$name: Arrived"
+                                    meters < 1_000 -> "$name: ${meters}m"
+                                    else -> String.format(Locale.US, "%s: %.1f km", name, meters / 1000.0)
+                                }
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WaySyncColors.SecondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 } else {
                     Row(

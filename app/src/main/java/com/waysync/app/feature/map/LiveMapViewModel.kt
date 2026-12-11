@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import com.waysync.app.BuildConfig
 import com.waysync.app.core.network.OutgoingLocationFrame
 import com.waysync.app.core.network.PhotonPlaceSearch
+import com.waysync.app.core.network.TripWebSocketClient
+import com.waysync.app.core.network.TripWsEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -47,6 +49,19 @@ data class LiveMapUiState(
     val showOnlyMyRoute: Boolean = false,
     val incomingSos: SosEvent? = null,
     val acknowledgedResponders: List<String> = emptyList(),
+    val syncPointBanner: String? = null,
+    val showSeparationPrompt6km: Boolean = false,
+    val memberSyncDistances: List<Pair<String, Int>> = emptyList(),
+    val arrivedNotification: String? = null,
+    val regroupedSyncPoint: SyncPoint? = null,
+)
+
+private data class SyncOverlayState(
+    val syncPointBanner: String? = null,
+    val showSeparationPrompt6km: Boolean = false,
+    val separationDismissed: Boolean = false,
+    val arrivedNotification: String? = null,
+    val regroupedSyncPointId: String? = null,
 )
 
 @HiltViewModel
@@ -57,7 +72,17 @@ class LiveMapViewModel @Inject constructor(
     private val tripSession: TripSession,
     private val navigationEngine: TurnByTurnNavigationEngine,
     private val photonSearch: PhotonPlaceSearch? = null,
+    private val wsClient: TripWebSocketClient? = null,
 ) : ViewModel() {
+
+    constructor(
+        auth: AuthRepository,
+        tripRepo: TripRepository,
+        safetyRepo: SafetyRepository,
+        tripSession: TripSession,
+        navigationEngine: TurnByTurnNavigationEngine,
+        photonSearch: PhotonPlaceSearch? = null,
+    ) : this(auth, tripRepo, safetyRepo, tripSession, navigationEngine, photonSearch, null)
 
     val sessionState: StateFlow<TripSessionState> = tripSession.state
     val navState: StateFlow<NavigationUiState> = navigationEngine.state
@@ -65,6 +90,9 @@ class LiveMapViewModel @Inject constructor(
     private val alertDismissed = MutableStateFlow(false)
     private val focusedMemberId = MutableStateFlow<String?>(null)
     private val showOnlyMyRoute = MutableStateFlow(false)
+    private val syncOverlay = MutableStateFlow(SyncOverlayState())
+    private var separationStartedAtMs: Long? = null
+    private var lastSyncSignature: String? = null
 
     private val _syncSearch = MutableStateFlow("")
     val syncSearch = _syncSearch.asStateFlow()
@@ -83,7 +111,7 @@ class LiveMapViewModel @Inject constructor(
         }
     }
 
-    val uiState: StateFlow<LiveMapUiState> = combine(
+    private val baseUiState: StateFlow<LiveMapUiState> = combine(
         auth.currentUser,
         tripRepo.trips,
         safetyRepo.sosEvents,
@@ -128,6 +156,38 @@ class LiveMapViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
 
+    val uiState: StateFlow<LiveMapUiState> = combine(baseUiState, syncOverlay) { base, overlay ->
+        val trip = base.activeTrip
+        val activeSp = trip?.syncPoints?.firstOrNull { it.status == SyncStatus.ACTIVE }
+            ?: trip?.syncPoints?.firstOrNull { it.status == SyncStatus.UPCOMING }
+        val distances = if (trip != null && activeSp != null) {
+            trip.members.mapNotNull { m ->
+                val pos = m.position ?: return@mapNotNull null
+                val distM = com.waysync.app.core.navigation.NavigationMath.distanceMeters(pos, activeSp.place.location).toInt()
+                m.user.name to distM
+            }
+        } else emptyList()
+        val allWithin100m = trip != null && activeSp != null &&
+            trip.members.isNotEmpty() &&
+            trip.members.all { m ->
+                val arrived = m.user.id in activeSp.arrivals
+                val within = m.position?.let {
+                    com.waysync.app.core.navigation.NavigationMath.distanceMeters(it, activeSp.place.location) <= 100.0
+                } == true
+                arrived || within
+            }
+        val regrouped = if (allWithin100m || (activeSp != null && overlay.regroupedSyncPointId == activeSp.id)) {
+            activeSp
+        } else null
+        base.copy(
+            syncPointBanner = overlay.syncPointBanner,
+            showSeparationPrompt6km = overlay.showSeparationPrompt6km && !overlay.separationDismissed,
+            memberSyncDistances = distances,
+            arrivedNotification = overlay.arrivedNotification,
+            regroupedSyncPoint = regrouped,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
+
     val trips: StateFlow<List<Trip>> = tripRepo.trips
 
     val incomingSosId = uiState.map {
@@ -156,6 +216,81 @@ class LiveMapViewModel @Inject constructor(
                     selectedId.value = null
                     if (user != null) completed.send(id)
                 } else if (status == TripStatus.PAUSED) stopSession()
+            }
+        }
+        viewModelScope.launch {
+            wsClient?.events?.collect { event ->
+                val activeId = selectedId.value ?: return@collect
+                when (event) {
+                    is TripWsEvent.SyncPointAdded -> if (event.tripId == activeId) {
+                        val author = event.userName?.takeIf(String::isNotBlank) ?: "A member"
+                        syncOverlay.value = syncOverlay.value.copy(
+                            syncPointBanner = "$author pinned a Sync Point: ${event.point.name}",
+                        )
+                    }
+                    is TripWsEvent.SyncPointArrived -> if (event.tripId == activeId) {
+                        val member = event.userName?.takeIf(String::isNotBlank) ?: "A member"
+                        syncOverlay.value = syncOverlay.value.copy(
+                            arrivedNotification = "$member arrived at ${event.syncPointName}",
+                        )
+                    }
+                    is TripWsEvent.SyncPointRegrouped -> if (event.tripId == activeId) {
+                        syncOverlay.value = syncOverlay.value.copy(
+                            arrivedNotification = "Everyone has regrouped at ${event.syncPointName}!",
+                            regroupedSyncPointId = event.syncPointId,
+                        )
+                    }
+                    is TripWsEvent.SyncPointCleared -> if (event.tripId == activeId) {
+                        syncOverlay.value = syncOverlay.value.copy(
+                            regroupedSyncPointId = null,
+                            arrivedNotification = null,
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
+            trips.collect { list ->
+                val activeId = selectedId.value ?: return@collect
+                val trip = list.firstOrNull { it.id == activeId && it.status == TripStatus.ACTIVE } ?: return@collect
+                val sig = trip.syncPoints
+                    .filter { it.status != SyncStatus.CLOSED }
+                    .sortedBy { it.orderIndex }
+                    .joinToString(";") { "${it.id}:${it.place.location.latitude},${it.place.location.longitude}" }
+                if (lastSyncSignature == null) {
+                    lastSyncSignature = sig
+                } else if (lastSyncSignature != sig) {
+                    lastSyncSignature = sig
+                    recalculateThroughSyncPoints(trip)
+                }
+
+                // 6 km separation check sustained for >= 15 seconds
+                val positions = trip.members.mapNotNull { it.position }
+                val maxSpreadKm = if (positions.size >= 2) {
+                    var best = 0.0
+                    for (i in positions.indices) {
+                        for (j in i + 1 until positions.size) {
+                            best = maxOf(best, positions[i].distanceKmTo(positions[j]))
+                        }
+                    }
+                    best
+                } else 0.0
+                val nowMs = System.currentTimeMillis()
+                if (maxSpreadKm > 6.0) {
+                    val started = separationStartedAtMs ?: nowMs.also { separationStartedAtMs = it }
+                    if (nowMs - started >= 15_000L && !syncOverlay.value.showSeparationPrompt6km) {
+                        syncOverlay.value = syncOverlay.value.copy(showSeparationPrompt6km = true)
+                    }
+                } else {
+                    separationStartedAtMs = null
+                    if (syncOverlay.value.showSeparationPrompt6km || syncOverlay.value.separationDismissed) {
+                        syncOverlay.value = syncOverlay.value.copy(
+                            showSeparationPrompt6km = false,
+                            separationDismissed = false,
+                        )
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -360,6 +495,59 @@ class LiveMapViewModel @Inject constructor(
     fun markArrived(tripId: String, syncPointId: String, userId: String) {
         viewModelScope.launch {
             runCatching { tripRepo.markArrived(tripId, syncPointId, userId) }
+        }
+    }
+
+    fun dismissSyncBanner() {
+        syncOverlay.value = syncOverlay.value.copy(syncPointBanner = null, arrivedNotification = null)
+    }
+
+    fun dismissSeparation6km() {
+        syncOverlay.value = syncOverlay.value.copy(separationDismissed = true, showSeparationPrompt6km = false)
+    }
+
+    fun pinSyncPointAhead(trip: Trip) {
+        val userId = auth.currentUser.value?.id.orEmpty()
+        val live = tripSession.state.value.lastPoint
+            ?: trip.members.firstOrNull { it.user.id == userId }?.position
+            ?: trip.origin.location
+        val poly = trip.routes.firstOrNull()?.polyline.orEmpty()
+        val aheadPoint = if (poly.size >= 2) {
+            poly.firstOrNull { live.distanceKmTo(it) >= 3.0 } ?: poly[poly.size / 2]
+        } else {
+            GeoPoint(
+                (live.latitude + trip.destination.location.latitude) / 2.0,
+                (live.longitude + trip.destination.location.longitude) / 2.0,
+            )
+        }
+        dismissSeparation6km()
+        addSyncPoint(trip.id, "Regroup Ahead", aheadPoint) {}
+    }
+
+    fun resumeTripFromSyncPoint(trip: Trip, syncPointId: String) {
+        viewModelScope.launch {
+            runCatching { tripRepo.clearSyncPoint(trip.id, syncPointId) }
+            syncOverlay.value = syncOverlay.value.copy(regroupedSyncPointId = null, arrivedNotification = null)
+            recalculateThroughSyncPoints(trip)
+        }
+    }
+
+    private fun recalculateThroughSyncPoints(trip: Trip) {
+        val userId = auth.currentUser.value?.id.orEmpty()
+        val live = tripSession.state.value.lastPoint
+            ?: trip.members.firstOrNull { it.user.id == userId }?.position
+            ?: trip.origin.location.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }
+            ?: return
+        val mode = trip.members.firstOrNull { it.user.id == userId }?.mode ?: TravelMode.MOTORCYCLE
+        viewModelScope.launch {
+            val fresh = runCatching { tripRepo.recalculateRoute(trip.id, mode, live) }.getOrNull().orEmpty()
+            if (fresh.isNotEmpty() && navigationEngine.state.value.isNavigating) {
+                val updatedTrip = trip.copy(
+                    origin = trip.origin.copy(location = live),
+                    routes = trip.routes.filterNot { it.mode == mode } + fresh,
+                )
+                navigationEngine.startNavigation(updatedTrip, userId, targetOverride = null)
+            }
         }
     }
 }

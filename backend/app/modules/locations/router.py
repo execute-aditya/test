@@ -13,7 +13,7 @@ from app.modules.routing.provider import GeoCoord
 from app.modules.routing.providers import build_routing_provider, geodesic_meters
 
 router = APIRouter(tags=["locations"])
-SEPARATION_THRESHOLD_METERS = 500
+SEPARATION_THRESHOLD_METERS = 6_000
 
 
 async def _process_sync_and_separation(
@@ -109,6 +109,33 @@ async def _process_sync_and_separation(
                     },
                     settings,
                 )
+                await location_store.broadcast(
+                    trip_id,
+                    {
+                        "v": 1,
+                        "type": "sync_point_arrived",
+                        "trip_id": trip_id,
+                        "sync_point_id": active_sp.id,
+                        "sync_point_name": active_sp.name,
+                        "user_id": user.id,
+                        "user_name": user.name,
+                        "arrived_user_ids": sorted(arrived_ids),
+                    },
+                    settings,
+                )
+                if all_arrived:
+                    await location_store.broadcast(
+                        trip_id,
+                        {
+                            "v": 1,
+                            "type": "sync_point_regrouped",
+                            "trip_id": trip_id,
+                            "sync_point_id": active_sp.id,
+                            "sync_point_name": active_sp.name,
+                            "arrived_user_ids": sorted(arrived_ids),
+                        },
+                        settings,
+                    )
                 tokens = (
                     await db.execute(
                         select(User.fcm_token)
