@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaySync</string>
+    <string name="splash_tagline">Everyone. Same destination. In sync.</string>
+    <string name="splash_version">v%1$s</string>
+    <string name="motorcycle">Motorcycle</string>
+    <string name="car">Car</string>
+    <string name="bicycle">Bicycle</string>
+    <string name="walking">Walking</string>
+    <string name="live">Live</string>
+    <string name="on_time">On time</string>
+    <string name="arrived">Arrived</string>
+    <string name="running_late">Running late</string>
+    <string name="late_minutes">Running late, %1$d min</string>
+    <string name="back">Go back</string>
+    <string name="home">Home</string>
+    <string name="map">Map</string>
+    <string name="groups">Groups</string>
+    <string name="profile">Profile</string>
+    <string name="map_member">%1$s, %2$s</string>
+    <string name="map_sync">Sync point, %1$s</string>
+    <string name="map_destination">Destination, %1$s</string>
+</resources>

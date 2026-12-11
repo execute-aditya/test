@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary_teal">#0E7C86</color>
+    <style name="Theme.WaySync" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/primary_teal</item>
+        <item name="android:colorAccent">@color/primary_teal</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,190 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WaySync — Onboarding 3</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0E7C86',
+        'on-primary': '#FFFFFF',
+        'primary-tint': '#E3F3F4',
+        'on-primary-tint': '#0E7983',
+        'background': '#F6F8FA',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#5B6776',
+        'disabled-text': '#A3ADBA',
+        'border': '#E3E8EE',
+        'sync-amber': '#F59E0B',
+        'alert-red': '#E5484D',
+        'alert-red-text': '#C93237',
+        'alert-red-tint': '#FDECEC',
+        'arrived-green': '#2FA36B',
+        'mode-motorcycle': '#F97316',
+        'mode-car': '#3B82F6',
+        'mode-bicycle': '#22C55E',
+        'mode-walking': '#8B5CF6',
+        'map-land': '#EEF1F4',
+        'map-water': '#CFE6F5',
+        'map-park': '#DCEFD9',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'md': '12px',
+        'button': '14px',
+        'DEFAULT': '14px',
+        'card': '16px',
+        'sheet': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        '3xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-[884px] w-full bg-background text-on-background flex flex-col justify-between px-page-margin" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Top Android Status Bar + Skip -->
+    <div class="flex flex-col">
+      <header class="w-full pt-md pb-xs flex items-center justify-between" aria-label="Status bar">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums">11:42</span>
+        <div class="flex items-center gap-xs text-on-surface">
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">signal_cellular_alt</span>
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">wifi</span>
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">battery_full</span>
+        </div>
+      </header>
+
+      <div class="w-full flex justify-end">
+        <button type="button" class="min-h-[48px] px-md inline-flex items-center justify-center font-label text-label-lg text-primary rounded-button hover:bg-primary-tint transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg">Skip</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Content: Upper 55% Map Card + Text + Dots -->
+    <main class="flex-1 flex flex-col justify-between py-sm gap-lg">
+      <!-- Stylized Map Card (24px radius) -->
+      <div class="w-full h-[396px] bg-surface border border-border rounded-sheet overflow-hidden relative">
+        <svg class="w-full h-full block" viewBox="0 0 350 396" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-label="Map showing amber sync point on route with ETA chips">
+          <!-- Land -->
+          <rect width="350" height="396" fill="#EEF1F4"></rect>
+          <!-- Parks & Water -->
+          <path d="M0 0 H120 L95 110 L0 95 Z" fill="#DCEFD9"></path>
+          <path d="M235 260 H350 V396 H195 C205 330 220 295 235 260 Z" fill="#CFE6F5"></path>
+          <!-- Roads with light grey casing -->
+          <path d="M-12 310 C80 265 135 225 180 185 C230 140 275 95 362 65" stroke="#D5DCE4" stroke-width="14" fill="none" stroke-linecap="round"></path>
+          <path d="M-12 310 C80 265 135 225 180 185 C230 140 275 95 362 65" stroke="#FFFFFF" stroke-width="9" fill="none" stroke-linecap="round"></path>
+          <path d="M90 -10 C115 90 145 145 180 185 C215 225 235 280 248 406" stroke="#D5DCE4" stroke-width="10" fill="none" stroke-linecap="round"></path>
+          <path d="M90 -10 C115 90 145 145 180 185 C215 225 235 280 248 406" stroke="#FFFFFF" stroke-width="6" fill="none" stroke-linecap="round"></path>
+
+          <!-- Route Line (Orange Motorcycle + Teal Secondary) -->
+          <path d="M36 286 C100 250 145 215 180 185 C225 145 265 110 318 82" stroke="#FFFFFF" stroke-width="9" fill="none" stroke-linecap="round"></path>
+          <path d="M36 286 C100 250 145 215 180 185 C225 145 265 110 318 82" stroke="#F97316" stroke-width="5" fill="none" stroke-linecap="round"></path>
+
+          <!-- Amber Sync Point Circle with Flag Icon -->
+          <g transform="translate(180, 185)">
+            <circle cx="0" cy="0" r="30" fill="#F59E0B" fill-opacity="0.18"></circle>
+            <circle cx="0" cy="0" r="20" fill="#F59E0B" stroke="#FFFFFF" stroke-width="3"></circle>
+            <path d="M-5 -8 V8 M-5 -8 H6 L3.5 -3.5 L6 1 H-5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"></path>
+          </g>
+
+          <!-- Sync Point Label Pill -->
+          <g transform="translate(180, 142)">
+            <rect x="-68" y="-14" width="136" height="26" rx="13" fill="#FFFFFF" stroke="#E3E8EE" stroke-width="1"></rect>
+            <text x="0" y="3" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="600">Khopoli Chai Stop</text>
+          </g>
+
+          <!-- Small ETA Chips -->
+          <g transform="translate(88, 258)">
+            <rect x="-46" y="-14" width="92" height="26" rx="13" fill="#FFFFFF" stroke="#E3E8EE" stroke-width="1"></rect>
+            <circle cx="-30" cy="-1" r="4" fill="#F97316"></circle>
+            <text x="6" y="3" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="500">10:42 AM</text>
+          </g>
+
+          <g transform="translate(268, 224)">
+            <rect x="-46" y="-14" width="92" height="26" rx="13" fill="#FFFFFF" stroke="#E3E8EE" stroke-width="1"></rect>
+            <circle cx="-30" cy="-1" r="4" fill="#3B82F6"></circle>
+            <text x="6" y="3" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="500">10:48 AM</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Copy & Page Dots -->
+      <div class="flex flex-col items-center text-center gap-md px-sm">
+        <h1 data-component-id="typography-headline-sm" data-component-type="typography" data-component-variant="headline-sm" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-on-surface text-balance">Stay in sync, stay safe</h1>
+        <p data-component-id="onboarding-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">Meet at sync points, get separation alerts and send SOS in one tap.</p>
+
+        <!-- 3 Page Dots -->
+        <div class="flex items-center justify-center gap-sm pt-xs" aria-label="Step 3 of 3">
+          <span class="w-[8px] h-[8px] rounded-full bg-border"></span>
+          <span class="w-[8px] h-[8px] rounded-full bg-border"></span>
+          <span class="w-[24px] h-[8px] rounded-full bg-primary"></span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Primary CTA + Gesture Bar -->
+    <footer class="w-full flex flex-col gap-md pb-sm">
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-[52px] px-xl bg-primary text-on-primary rounded-button font-label text-label-lg inline-flex items-center justify-center transition-opacity duration-state-change ease-state-change hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        <span data-design-text-token="label-lg">Get started</span>
+      </button>
+      <div class="w-full flex justify-center py-xs" aria-hidden="true">
+        <div class="w-[108px] h-[4px] rounded-full bg-on-surface-variant opacity-40"></div>
+      </div>
+    </footer>
+  </div>
+
+
+</body></html>

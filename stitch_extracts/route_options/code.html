@@ -1,0 +1,244 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WaySync — Route options</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0E7C86',
+        'on-primary': '#FFFFFF',
+        'primary-tint': '#E3F3F4',
+        'on-primary-tint': '#0E7983',
+        'background': '#F6F8FA',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#5B6776',
+        'disabled-text': '#A3ADBA',
+        'border': '#E3E8EE',
+        'sync-amber': '#F59E0B',
+        'alert-red': '#E5484D',
+        'alert-red-text': '#C93237',
+        'alert-red-tint': '#FDECEC',
+        'arrived-green': '#2FA36B',
+        'mode-motorcycle': '#F97316',
+        'mode-car': '#3B82F6',
+        'mode-bicycle': '#22C55E',
+        'mode-walking': '#8B5CF6',
+        'map-land': '#EEF1F4',
+        'map-water': '#CFE6F5',
+        'map-park': '#DCEFD9',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'md': '12px',
+        'button': '14px',
+        'DEFAULT': '14px',
+        'card': '16px',
+        'sheet': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        '3xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-sm': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-sm': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-[884px] w-full bg-background text-on-background flex flex-col justify-between" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Top 45%: Flat Stylized Map with 3 Route Alternatives -->
+    <div class="relative w-full h-[360px] bg-map-land overflow-hidden">
+      <svg class="w-full h-full block" viewBox="0 0 390 360" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-label="Map showing three route alternatives from Panvel to Tiger Point, Lonavala">
+        <!-- Land -->
+        <rect width="390" height="360" fill="#EEF1F4"></rect>
+        <!-- Parks & Water -->
+        <path d="M0 0 H120 L95 110 L0 85 Z" fill="#DCEFD9"></path>
+        <path d="M265 180 H390 V360 H235 C245 280 252 230 265 180 Z" fill="#DCEFD9"></path>
+        <path d="M235 0 H390 V115 C340 105 305 70 275 30 C255 10 245 0 235 0 Z" fill="#CFE6F5"></path>
+        <!-- Base Roads with light grey casing -->
+        <path d="M-15 245 C95 225 185 180 265 155 C315 140 355 130 405 125" stroke="#D5DCE4" stroke-width="12" fill="none" stroke-linecap="round"></path>
+        <path d="M-15 245 C95 225 185 180 265 155 C315 140 355 130 405 125" stroke="#FFFFFF" stroke-width="7" fill="none" stroke-linecap="round"></path>
+        <path d="M135 -10 C150 90 175 180 185 370" stroke="#D5DCE4" stroke-width="10" fill="none"></path>
+        <path d="M135 -10 C150 90 175 180 185 370" stroke="#FFFFFF" stroke-width="6" fill="none"></path>
+
+        <!-- Alternative Route 2 (Expressway - thin light grey) -->
+        <path d="M72 252 C115 170 185 120 306 112" stroke="#FFFFFF" stroke-width="6" fill="none" stroke-linecap="round"></path>
+        <path d="M72 252 C115 170 185 120 306 112" stroke="#94A3B8" stroke-width="3" fill="none" stroke-linecap="round"></path>
+
+        <!-- Alternative Route 3 (Khopoli bypass - thin light grey) -->
+        <path d="M72 252 C155 292 248 258 306 112" stroke="#FFFFFF" stroke-width="6" fill="none" stroke-linecap="round"></path>
+        <path d="M72 252 C155 292 248 258 306 112" stroke="#94A3B8" stroke-width="3" fill="none" stroke-linecap="round"></path>
+
+        <!-- Selected Route 1 (Old Mumbai-Pune Highway - thick 5px orange with 2px white outline) -->
+        <path d="M72 252 C145 225 225 175 306 112" stroke="#FFFFFF" stroke-width="9" fill="none" stroke-linecap="round"></path>
+        <path d="M72 252 C145 225 225 175 306 112" stroke="#F97316" stroke-width="5" fill="none" stroke-linecap="round"></path>
+
+        <!-- Start Point: Panvel -->
+        <circle cx="72" cy="252" r="8" fill="#F97316" stroke="#FFFFFF" stroke-width="3"></circle>
+        <g transform="translate(72, 282)">
+          <rect x="-32" y="-12" width="64" height="22" rx="11" fill="#FFFFFF" stroke="#E3E8EE" stroke-width="1"></rect>
+          <text x="0" y="3" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="600">Panvel</text>
+        </g>
+
+        <!-- Destination Navy Pin with Flag: Tiger Point -->
+        <g transform="translate(306, 112)">
+          <circle cx="0" cy="0" r="18" fill="#0F172A" fill-opacity="0.12"></circle>
+          <path d="M0 -30 C-10 -30 -18 -22 -18 -12 C-18 -1 0 10 0 10 C0 10 18 -1 18 -12 C18 -22 10 -30 0 -30 Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="2"></path>
+          <path d="M-4 -18 V-8 M-4 -18 H5 L3 -14.5 L5 -11 H-4" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"></path>
+        </g>
+        <g transform="translate(306, 140)">
+          <rect x="-44" y="-12" width="88" height="22" rx="11" fill="#FFFFFF" stroke="#E3E8EE" stroke-width="1"></rect>
+          <text x="0" y="3" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="600">Tiger Point</text>
+        </g>
+      </svg>
+
+      <!-- Android Status Bar Overlay -->
+      <header class="absolute top-0 inset-x-0 px-page-margin pt-md pb-xs flex items-center justify-between" aria-label="Status bar">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums">11:42</span>
+        <div class="flex items-center gap-xs text-on-surface">
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">signal_cellular_alt</span>
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">wifi</span>
+          <span class="material-symbols-rounded text-[18px]" aria-hidden="true">battery_full</span>
+        </div>
+      </header>
+
+      <!-- Floating Circular Back Button -->
+      <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go back" class="absolute top-[48px] left-[20px] w-[48px] h-[48px] bg-surface border border-border rounded-full shadow-[0_2px_8px_rgba(15,23,42,0.06)] inline-flex items-center justify-center text-on-surface hover:bg-background transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-rounded text-[24px]" aria-hidden="true">arrow_back</span>
+      </button>
+    </div>
+
+    <!-- Bottom 55%: White Sheet with Rounded Top Corners -->
+    <main class="flex-1 bg-surface rounded-t-sheet shadow-[0_2px_8px_rgba(15,23,42,0.06)] -mt-lg relative z-10 px-page-margin pt-md pb-sm flex flex-col justify-between gap-md">
+      <div class="flex flex-col gap-md">
+        <!-- Drag Handle -->
+        <div class="w-[36px] h-[4px] rounded-full bg-border mx-auto" aria-hidden="true"></div>
+
+        <!-- Mode Switcher Row of 4 Icon Tabs -->
+        <div class="grid grid-cols-4 gap-sm" role="tablist" aria-label="Travel mode">
+          <button type="button" role="tab" aria-selected="true" aria-label="Motorcycle" class="min-h-[48px] rounded-button bg-mode-motorcycle/10 border-2 border-mode-motorcycle text-mode-motorcycle inline-flex items-center justify-center">
+            <span class="material-symbols-rounded text-[24px]" aria-hidden="true">two_wheeler</span>
+          </button>
+
+          <button type="button" role="tab" aria-selected="false" aria-label="Car" class="min-h-[48px] rounded-button bg-background border border-border text-on-surface-variant inline-flex items-center justify-center hover:border-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-rounded text-[24px]" aria-hidden="true">directions_car</span>
+          </button>
+
+          <button type="button" role="tab" aria-selected="false" aria-label="Bicycle" class="min-h-[48px] rounded-button bg-background border border-border text-on-surface-variant inline-flex items-center justify-center hover:border-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-rounded text-[24px]" aria-hidden="true">pedal_bike</span>
+          </button>
+
+          <button type="button" role="tab" aria-selected="false" aria-label="Walking" class="min-h-[48px] rounded-button bg-background border border-border text-on-surface-variant inline-flex items-center justify-center hover:border-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-rounded text-[24px]" aria-hidden="true">directions_walk</span>
+          </button>
+        </div>
+
+        <!-- 3 Route Cards -->
+        <div class="flex flex-col gap-sm" role="radiogroup" aria-label="Route alternatives">
+          <!-- Route 1: Selected -->
+          <button type="button" role="radio" aria-checked="true" class="w-full text-left bg-primary-tint/30 border-2 border-primary rounded-card p-md flex items-start justify-between gap-sm">
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Via Old Mumbai-Pune Highway</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant tabular-nums">74 km, 1 h 52 min, arrive 8:52 AM</span>
+            </div>
+            <span class="min-h-[28px] px-md bg-surface border border-border rounded-full inline-flex items-center gap-xs shrink-0">
+              <span class="w-sm h-sm rounded-full bg-arrived-green" aria-hidden="true"></span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Fastest</span>
+            </span>
+          </button>
+
+          <!-- Route 2: Expressway -->
+          <button type="button" role="radio" aria-checked="false" class="w-full text-left bg-surface border border-border rounded-card p-md flex items-start justify-between gap-sm hover:border-primary transition-colors duration-state-change ease-state-change">
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Via Expressway</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant tabular-nums">82 km, 1 h 45 min, arrive 8:45 AM</span>
+            </div>
+            <span class="min-h-[28px] px-md bg-background border border-border rounded-full inline-flex items-center shrink-0">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Toll road</span>
+            </span>
+          </button>
+
+          <!-- Route 3: Khopoli bypass -->
+          <button type="button" role="radio" aria-checked="false" class="w-full text-left bg-surface border border-border rounded-card p-md flex items-start justify-between gap-sm hover:border-primary transition-colors duration-state-change ease-state-change">
+            <div class="flex flex-col gap-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Via Khopoli bypass</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant tabular-nums">79 km, 2 h 03 min, arrive 9:03 AM</span>
+            </div>
+            <span class="min-h-[28px] px-md bg-background border border-border rounded-full inline-flex items-center shrink-0">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">No toll</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Avoid Tolls Toggle Row -->
+        <div class="w-full min-h-[48px] flex items-center justify-between gap-md px-xs">
+          <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Avoid tolls</span>
+          <button type="button" role="switch" aria-checked="false" aria-label="Avoid tolls" class="w-[52px] h-[32px] rounded-full bg-border p-xs flex items-center transition-colors duration-state-change ease-state-change">
+            <span class="w-[24px] h-[24px] rounded-full bg-surface shadow-[0_2px_8px_rgba(15,23,42,0.06)]"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Button + Android Gesture Bar -->
+      <div class="flex flex-col gap-md">
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-[52px] px-xl bg-primary text-on-primary rounded-button font-label text-label-lg inline-flex items-center justify-center transition-opacity duration-state-change ease-state-change hover:opacity-90 active:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+          <span data-design-text-token="label-lg">Use this route</span>
+        </button>
+        <div class="w-full flex justify-center py-xs" aria-hidden="true">
+          <div class="w-[108px] h-[4px] rounded-full bg-on-surface-variant opacity-40"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+
+</body></html>

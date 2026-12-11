@@ -1,0 +1,49 @@
+package com.waysync.app.core.data
+
+import com.waysync.app.core.model.*
+import java.time.Instant
+import kotlinx.coroutines.flow.StateFlow
+
+interface AuthRepository {
+    val currentUser: StateFlow<User?>
+    suspend fun signIn(phone: String)
+    suspend fun updateProfile(name: String, defaultMode: TravelMode)
+    suspend fun signOut()
+}
+
+interface GroupRepository {
+    val groups: StateFlow<List<Group>>
+    suspend fun createGroup(name: String, description: String, expiresAt: Instant? = null): Group
+    suspend fun joinGroup(inviteCode: String): Group
+    suspend fun leaveGroup(groupId: String)
+    suspend fun changeRole(groupId: String, userId: String, role: GroupRole)
+}
+
+interface TripRepository {
+    val trips: StateFlow<List<Trip>>
+    suspend fun createTrip(
+        groupId: String, name: String, activityLabel: String, origin: Place,
+        destination: Place, mode: TravelMode, scheduledAt: Instant,
+    ): Trip
+    suspend fun joinTrip(tripId: String, mode: TravelMode)
+    suspend fun selectRoute(tripId: String, routeId: String)
+    suspend fun setTripStatus(tripId: String, status: TripStatus)
+    suspend fun leaveTrip(tripId: String)
+    suspend fun addSyncPoint(tripId: String, place: Place, meetAt: Instant): SyncPoint
+    suspend fun markArrived(tripId: String, syncPointId: String, userId: String)
+}
+
+interface SafetyRepository {
+    val sosEvents: StateFlow<List<SosEvent>>
+    suspend fun sendSos(tripId: String): SosEvent
+    suspend fun acknowledgeSos(eventId: String)
+    suspend fun resolveSos(eventId: String)
+}
+
+interface SettingsRepository {
+    val settings: StateFlow<UserSettings>
+    val notifications: StateFlow<List<AppNotification>>
+    suspend fun updateSettings(settings: UserSettings)
+    suspend fun markRead(notificationId: String)
+    suspend fun markAllRead()
+}
