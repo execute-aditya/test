@@ -33,6 +33,21 @@ async def list_alerts(
     return [SosEventResponse.model_validate(event) for event in rows]
 
 
+@router.get("/trips/{trip_id}/sos", response_model=list[SosEventResponse])
+async def get_active_sos(
+    trip_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[SosEventResponse]:
+    await _get_trip_and_check_member(db, trip_id, current_user.id)
+    rows = await db.scalars(
+        select(EmergencyEvent)
+        .where(EmergencyEvent.trip_id == trip_id, EmergencyEvent.status != "RESOLVED")
+        .order_by(EmergencyEvent.created_at.desc())
+    )
+    return [SosEventResponse.model_validate(event) for event in rows]
+
+
 @router.post("/trips/{trip_id}/alerts", response_model=SosEventResponse, status_code=201)
 @router.post("/trips/{trip_id}/sos", response_model=SosEventResponse, status_code=status.HTTP_201_CREATED)
 async def trigger_sos(
