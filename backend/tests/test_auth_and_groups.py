@@ -36,6 +36,8 @@ async def test_otp_signin_refresh_and_profile_update(client: AsyncClient):
     verify = await client.post("/v1/auth/otp/verify", json={"phone": "+91 98765 43210", "code": "123456"})
     assert verify.status_code == 200
     tokens = verify.json()
+    assert tokens["is_new_user"] is True
+    assert tokens["user"]["name"] == ""
     access = tokens["access_token"]
     refresh = tokens["refresh_token"]
 
@@ -63,6 +65,12 @@ async def test_otp_signin_refresh_and_profile_update(client: AsyncClient):
         json={"fcm_token": "fcm-test-token"},
     )
     assert fcm.status_code == 204
+
+    await client.post("/v1/auth/otp/request", json={"phone": "+91 98765 43210"})
+    returning = await client.post("/v1/auth/otp/verify", json={"phone": "+91 98765 43210", "code": "123456"})
+    assert returning.status_code == 200
+    assert returning.json()["is_new_user"] is False
+    assert returning.json()["user"] == updated.json()
 
 
 async def test_group_creation_and_join_via_invite_code(client: AsyncClient):
@@ -99,6 +107,9 @@ async def test_group_creation_and_join_via_invite_code(client: AsyncClient):
     assert listed.status_code == 200
     assert len(listed.json()) == 1
     assert listed.json()[0]["id"] == group["id"]
+
+    owner_groups = await client.get("/v1/groups", headers=owner_headers)
+    assert len(owner_groups.json()[0]["members"]) == 2
 
     # Owner promotes second member to ADMIN
     rider_id = rider_auth["user"]["id"]

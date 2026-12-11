@@ -36,6 +36,7 @@
     <string name="continue_label">Continue</string>
     <string name="invalid_phone">Enter a 10-digit phone number.</string>
     <string name="invalid_code">Enter all six digits to verify your number.</string>
+    <string name="profile_save_failed">Could not save your profile. Please try again.</string>
     <string name="invalid_name">Enter your name.</string>
     <string name="invalid_contact">Enter a contact name and valid phone number, or leave both fields empty.</string>
     <string name="greeting">Good morning, %1$s</string>

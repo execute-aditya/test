@@ -1,4 +1,7 @@
+import asyncio
 import pytest
+from app.modules.routing import providers
+from app.modules.routing.provider import GeoCoord
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from app.core.database import Base, get_db
@@ -95,4 +98,32 @@ async def test_route_options_modes_tolls_cache_and_selection(client: AsyncClient
         },
     )
     assert selected.status_code == 200
-    assert selected.json()["members"][0]["selected_route_id"] is not None
+    saved_id = selected.json()["members"][0]["selected_route_id"]
+    assert saved_id is not None
+
+    route_cache._memory.clear()
+    restored = await client.get(f"/v1/trips/{trip_id}/route-options", headers=headers)
+    assert restored.status_code == 200
+    assert [route["id"] for route in restored.json()] == [saved_id]
+    assert restored.json()[0]["polyline"] == chosen["polyline"]
+    assert not route_cache._memory  # A personal selection must not leak into the shared cache.
+
+
+@pytest.mark.parametrize("provider_type", [providers.GoogleRoutesProvider, providers.OpenRouteServiceProvider])
+async def test_provider_deadline_falls_back_without_retry(monkeypatch, provider_type):
+    calls = 0
+
+    async def slow_post(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(10)
+
+    assert providers.ROUTING_TIMEOUT_SECONDS == 2.5
+    monkeypatch.setattr(providers, "ROUTING_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(AsyncClient, "post", slow_post)
+    provider = provider_type("test", providers.FallbackRoutingProvider())
+    async with asyncio.timeout(2):
+        routes = await provider.get_routes(GeoCoord(18.99, 73.11), GeoCoord(18.69, 73.37), "MOTORCYCLE")
+    assert calls == 1
+    assert len(routes) >= 2
+    assert all(route.provider == "fallback" for route in routes)

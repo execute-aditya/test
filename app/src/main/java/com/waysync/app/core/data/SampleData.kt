@@ -5,7 +5,7 @@ import java.time.Duration
 import java.time.Instant
 
 internal class SampleData(private val now: Instant) {
-    val aditya = User("aditya", "Aditya", "+91 98765 43210", TravelMode.MOTORCYCLE)
+    val aditya = User("aditya", "", "+91 98765 43210", TravelMode.MOTORCYCLE)
     private val rohan = User("rohan", "Rohan", "+91 98765 43211", TravelMode.MOTORCYCLE, "RN", AvatarTone.NAVY)
     private val sneha = User("sneha", "Sneha", "+91 98765 43212", TravelMode.CAR, "SN", AvatarTone.SLATE)
     private val imran = User("imran", "Imran", "+91 98765 43213", TravelMode.CAR)

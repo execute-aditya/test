@@ -2,23 +2,29 @@ package com.waysync.app.core.data
 
 import android.content.Context
 import com.waysync.app.core.location.LocationTrackingService
+import com.waysync.app.core.location.SamplingPolicy
 import com.waysync.app.core.model.*
 import com.waysync.app.core.network.*
-import java.io.IOException
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Network-backed [TripRepository] for Phase 2 Slice 2B.
  * Coordinates REST trip lifecycle, [TripWebSocketClient] live member updates,
- * and [LocationTrackingService] foreground tracking, with [IOException] fallback
- * to [FakeWaySyncRepository] when offline or unauthenticated.
+ * and [LocationTrackingService] foreground tracking.
  */
 class NetworkTripRepository(
     private val context: Context?,
@@ -27,11 +33,12 @@ class NetworkTripRepository(
     private val wsClient: TripWebSocketClient,
     private val fallback: FakeWaySyncRepository,
     scope: CoroutineScope? = null,
-    userFlow: StateFlow<User?>? = null,
+    private val userFlow: StateFlow<User?>? = null,
     private val localCache: WaySyncLocalCache = InMemoryLocalCache(),
 ) : TripRepository {
 
-    private val repoScope = scope
+    private val routeScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val routeLoads = mutableMapOf<RouteKey, RouteLoad>()
 
     private val tripList = MutableStateFlow(
         if (!tokenStorage.accessToken().isNullOrBlank()) {
@@ -91,10 +98,11 @@ class NetworkTripRepository(
                     travelMode = mode.name,
                 ),
             ).toDomain(origin)
-            tripList.value = tripList.value.map { if (it.id == tempId) created else it }
-            repoScope?.launch {
-                runCatching { getRouteOptions(created.id, mode, avoidTolls = false) }
+            tripList.update { trips ->
+                if (trips.any { it.id == tempId }) trips.map { if (it.id == tempId) created else it }
+                else trips.filterNot { it.id == created.id } + created
             }
+            startRouteLoad(created.id, mode, avoidTolls = false)
             created
         } catch (t: Throwable) {
             tripList.value = tripList.value.filterNot { it.id == tempId }
@@ -111,74 +119,108 @@ class NetworkTripRepository(
         tripId: String,
         mode: TravelMode,
         avoidTolls: Boolean,
-    ): List<RouteOption> {
-        val cached = localCache.loadRouteOptions(tripId, mode.name).map { it.toDomain() }
-        val existingTrip = tripList.value.firstOrNull { it.id == tripId }
-        val immediate = when {
-            cached.isNotEmpty() -> cached
-            existingTrip != null -> existingTrip.routes.filter { it.mode == mode }.ifEmpty {
-                val dest = existingTrip.destination.location
-                val orig = existingTrip.origin.location
-                val path = listOf(
-                    orig,
-                    GeoPoint((orig.latitude + dest.latitude) / 2.0, (orig.longitude + dest.longitude) / 2.0),
-                    dest,
-                )
-                listOf(
-                    RouteOption(
-                        id = "preview-$tripId-${mode.name}",
-                        tripId = tripId,
-                        userId = existingTrip.members.firstOrNull()?.user?.id.orEmpty(),
-                        mode = mode,
-                        name = "Via Old Mumbai-Pune Highway",
-                        distanceMeters = 74_000,
-                        durationSeconds = 6_720,
-                        polyline = path,
-                        hasTolls = false,
-                        steps = buildSampleSteps(path, 74_000, 6_720, "Via Old Mumbai-Pune Highway"),
-                    ),
-                )
-            }
-            else -> emptyList()
-        }
-        if (immediate.isNotEmpty()) {
-            tripList.value = tripList.value.map { t ->
-                if (t.id != tripId || t.routes.any { it.mode == mode }) t
-                else t.copy(routes = t.routes + immediate)
-            }
-        }
+    ): List<RouteOption> = startRouteLoad(tripId, mode, avoidTolls).initial.await()
 
-        val remote = withTimeoutOrNull(1_500L) {
-            val dtos = api.getRouteOptions(tripId, mode.name, avoidTolls)
-            localCache.saveRouteOptions(tripId, mode.name, dtos)
-            dtos.map { it.toDomain() }
-        }
-        if (remote != null) {
-            tripList.value = tripList.value.map { t ->
-                if (t.id != tripId) t
-                else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
-            }
-            return remote
-        }
-
-        repoScope?.launch {
-            runCatching {
-                val dtos = api.getRouteOptions(tripId, mode.name, avoidTolls)
-                localCache.saveRouteOptions(tripId, mode.name, dtos)
-                val fresh = dtos.map { it.toDomain() }
-                tripList.value = tripList.value.map { t ->
-                    if (t.id != tripId) t
-                    else t.copy(routes = t.routes.filterNot { it.mode == mode } + fresh)
+    private fun startRouteLoad(tripId: String, mode: TravelMode, avoidTolls: Boolean): RouteLoad {
+        val trip = tripList.value.firstOrNull { it.id == tripId }
+        val userId = userFlow?.value?.id ?: trip?.members?.firstOrNull()?.user?.id.orEmpty()
+        val key = RouteKey(tripId, userId, mode)
+        return synchronized(routeLoads) {
+            val existing = routeLoads[key]
+            if (existing != null && existing.avoidTolls == avoidTolls) {
+                existing
+            } else {
+                RouteLoad(avoidTolls).also { next ->
+                    routeLoads[key] = next
+                    routeScope.launch { fetchRoutes(key, next) }.invokeOnCompletion { error ->
+                        synchronized(routeLoads) { routeLoads.remove(key, next) }
+                        if (error != null) next.initial.completeExceptionally(error)
+                        else next.initial.complete(emptyList())
+                    }
                 }
             }
         }
-        return immediate
+    }
+
+    private data class RouteKey(val tripId: String, val userId: String, val mode: TravelMode)
+    private class RouteLoad(val avoidTolls: Boolean) {
+        val initial = CompletableDeferred<List<RouteOption>>()
+    }
+
+    private suspend fun fetchRoutes(key: RouteKey, load: RouteLoad) {
+        val (tripId, userId, mode) = key
+        val cacheKey = "$userId:${mode.name}:${load.avoidTolls}"
+        coroutineScope {
+            val cached = localCache.loadRouteOptions(tripId, cacheKey).map { it.toDomain() }
+            if (cached.isNotEmpty()) publishRoutes(key, load, cached)
+
+            // Only the wait expires. Keep the original call alive for the final StateFlow update.
+            val request = async {
+                try {
+                    api.getRouteOptions(tripId, mode.name, load.avoidTolls)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            val early = withTimeoutOrNull(1_500L) { request.await() }
+            if (early.isNullOrEmpty() && cached.isEmpty()) {
+                val trip = tripList.value.firstOrNull { it.id == tripId }
+                val local = trip?.routes.orEmpty().filter {
+                    it.userId == userId && it.mode == mode && (!load.avoidTolls || !it.hasTolls)
+                }
+                publishRoutes(key, load, local.ifEmpty { trip?.let { listOf(it.preview(key)) }.orEmpty() })
+            }
+            val remote = early ?: request.await()
+            if (remote.isNotEmpty() && (userFlow == null || userFlow.value?.id == userId)) {
+                localCache.saveRouteOptions(tripId, cacheKey, remote)
+                publishRoutes(key, load, remote.map { it.toDomain() })
+            }
+        }
+    }
+
+    private fun publishRoutes(key: RouteKey, load: RouteLoad, options: List<RouteOption>) {
+        synchronized(routeLoads) {
+            if (routeLoads[key] === load && (userFlow == null || userFlow.value?.id == key.userId)) {
+                tripList.update { trips ->
+                    trips.map { trip ->
+                        if (trip.id != key.tripId) trip
+                        else trip.copy(routes = trip.routes.filterNot {
+                            it.mode == key.mode && it.userId == key.userId
+                        } + options)
+                    }
+                }
+            }
+        }
+        load.initial.complete(options)
+    }
+
+    private fun Trip.preview(key: RouteKey): RouteOption {
+        val meters = SamplingPolicy.distanceMeters(origin.location, destination.location).toInt()
+        val metersPerSecond = when (key.mode) {
+            TravelMode.WALKING -> 1.4
+            TravelMode.BICYCLE -> 4.5
+            TravelMode.CAR, TravelMode.MOTORCYCLE -> 12.0
+        }
+        return RouteOption(
+            id = "preview-$id-${key.mode.name}",
+            tripId = id,
+            userId = key.userId,
+            mode = key.mode,
+            name = "Estimate to ${destination.name}",
+            distanceMeters = meters,
+            durationSeconds = (meters / metersPerSecond).toInt(),
+            polyline = listOf(origin.location, destination.location),
+            isEstimate = true,
+        )
     }
 
     override suspend fun selectRoute(tripId: String, routeId: String) {
         val selected = tripList.value.firstOrNull { it.id == tripId }
             ?.routes?.firstOrNull { it.id == routeId }
-            ?: return
+            ?: error("Route options have changed")
+        require(!selected.isEstimate) { "Waiting for a navigable route" }
         // Optimistic update so navigation transitions immediately
         tripList.value = tripList.value.map { t ->
             if (t.id != tripId) t

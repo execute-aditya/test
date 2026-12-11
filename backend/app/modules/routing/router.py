@@ -28,16 +28,14 @@ async def get_route_options(
     settings: Settings = Depends(get_settings),
 ) -> list[RouteOptionResponse]:
     trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
-    tm = (
-        await db.execute(
-            select(TripMember).where(
+    if not mode:
+        mode = await db.scalar(
+            select(TripMember.travel_mode).where(
                 TripMember.trip_id == trip.id,
                 TripMember.user_id == current_user.id,
             )
         )
-    ).scalar_one_or_none()
-
-    chosen_mode = (mode or (tm.travel_mode if tm else current_user.default_mode)).upper()
+    chosen_mode = (mode or current_user.default_mode).upper()
     if chosen_mode not in VALID_MODES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid travel mode")
 
@@ -45,7 +43,8 @@ async def get_route_options(
     destination = GeoCoord(lat=trip.dest_lat, lng=trip.dest_lng)
     cache_key = route_cache.make_key(origin, destination, chosen_mode, avoid_tolls)
     cached = await route_cache.get(cache_key, settings)
-    if cached is None:
+    # Saved selections have user-specific IDs and no toll metadata. Only cache provider results.
+    if cached is None and not avoid_tolls:
         existing_rows = (
             await db.execute(
                 select(Route).where(
@@ -76,11 +75,10 @@ async def get_route_options(
                 )
                 for r in existing_rows
             ]
-            await route_cache.set(cache_key, cached, settings)
-        else:
-            provider = build_routing_provider(settings)
-            cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
-            await route_cache.set(cache_key, cached, settings)
+    if cached is None:
+        provider = build_routing_provider(settings)
+        cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
+        await route_cache.set(cache_key, cached, settings)
 
     return [
         RouteOptionResponse(

@@ -2,6 +2,7 @@ package com.waysync.app
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -50,10 +51,13 @@ class WaySyncFlowUiTest {
         compose.onNodeWithText("Verify").performClick()
 
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodesWithText("Set up your profile").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Set up your profile").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Groups").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Set up your profile").assertIsDisplayed()
-        compose.onNodeWithText("Continue").performClick()
+        if (compose.onAllNodesWithText("Set up your profile").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Test Rider")
+            compose.onNodeWithText("Continue").performClick()
+        }
 
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText("Lonavala Sunday Run").fetchSemanticsNodes().isNotEmpty()

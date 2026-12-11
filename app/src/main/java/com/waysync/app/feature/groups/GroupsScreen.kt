@@ -14,19 +14,16 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.waysync.app.core.designsystem.*
 import com.waysync.app.core.model.Group
 import java.time.Duration
 import java.time.Instant
-import kotlinx.coroutines.delay
 
 @Composable
 fun GroupsScreen(
@@ -38,16 +35,7 @@ fun GroupsScreen(
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit = {},
 ) {
-    LifecycleResumeEffect(Unit) {
-        onRefresh()
-        onPauseOrDispose { }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(4_000L)
-            onRefresh()
-        }
-    }
+    GroupRefreshEffect(onRefresh)
     val now = Instant.now()
     Box(
         modifier = modifier

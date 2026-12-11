@@ -63,6 +63,12 @@ class AuthViewModelTest {
         assertEquals(AuthStep.PROFILE, vm.navigation.first())
         assertTrue(session.state.value.isSignedIn)
 
+        assertEquals("", vm.uiState.value.name)
+        assertFalse(session.state.value.isProfileComplete)
+        assertEquals(StartupDestination.PROFILE_SETUP, vm.startupDestination())
+        vm.completeProfile()
+        assertEquals(AuthError.NAME, vm.uiState.value.error)
+
         vm.editName("Aditya K")
         vm.chooseMode(TravelMode.BICYCLE)
         vm.changeAvatar()
@@ -82,6 +88,28 @@ class AuthViewModelTest {
         assertFalse(session.state.value.isSignedIn)
         assertTrue(session.state.value.hasCompletedOnboarding)
         assertEquals(StartupDestination.SIGN_IN, vm.startupDestination())
+    }
+
+    @Test
+    fun returningUserSkipsSetupAndResendClearsDigits() = runTest(dispatcher) {
+        val session = InMemorySessionStorage(SessionState(name = "Meera", phone = "+91 98765 43210"))
+        val repo = FakeWaySyncRepository(sessionStorage = session)
+        val vm = AuthViewModel(repo, repo, session, InMemoryTokenStorage())
+        vm.editPhone("9876543210")
+        vm.sendOtp()
+        advanceUntilIdle()
+        assertEquals(AuthStep.OTP, vm.navigation.first())
+        vm.editCode("9876")
+        vm.resendOtp()
+        advanceUntilIdle()
+        assertEquals("", vm.uiState.value.code)
+        vm.editCode("123456")
+        vm.verify()
+        advanceUntilIdle()
+        assertEquals(AuthStep.HOME, vm.navigation.first())
+        assertEquals("Meera", session.state.value.displayName)
+        assertTrue(session.state.value.isProfileComplete)
+        assertEquals(StartupDestination.HOME, vm.startupDestination())
     }
 
     @Test

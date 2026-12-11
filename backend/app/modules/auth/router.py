@@ -90,13 +90,15 @@ async def verify_otp(
 
     result = await db.execute(select(User).where(User.phone == phone))
     user = result.scalar_one_or_none()
+    is_new_user = user is None
     if user is None:
-        user = User(name="Aditya", phone=phone)
+        user = User(name="", phone=phone)
         db.add(user)
         await db.commit()
         await db.refresh(user)
 
     return AuthTokensResponse(
+        is_new_user=is_new_user,
         access_token=create_access_token(user.id, settings),
         refresh_token=create_refresh_token(user.id, settings),
         user=UserResponse.model_validate(user),

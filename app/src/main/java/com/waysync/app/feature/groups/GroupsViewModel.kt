@@ -12,6 +12,7 @@ import com.waysync.app.core.model.TripStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -173,9 +174,12 @@ class GroupsViewModel @Inject constructor(
         }
     }
 
+    private var refreshJob: Job? = null
+
     fun refreshGroups() {
-        viewModelScope.launch {
-            runCatching { groupRepo.refreshGroups() }
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            groupRepo.refreshGroups()
         }
     }
 

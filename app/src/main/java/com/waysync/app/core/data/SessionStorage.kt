@@ -18,7 +18,11 @@ data class SessionState(
     val avatarTone: AvatarTone = AvatarTone.TEAL,
     val emergencyContactName: String = "",
     val emergencyContactPhone: String = "",
-)
+    val userId: String = "",
+) {
+    val displayName: String get() = name
+    val isProfileComplete: Boolean get() = isSignedIn && displayName.isNotBlank()
+}
 
 interface SessionStorage {
     val state: StateFlow<SessionState>
@@ -29,6 +33,7 @@ interface SessionStorage {
         phone: String,
         preferredMode: TravelMode,
         avatarTone: AvatarTone,
+        userId: String = "",
     )
     fun saveEmergencyContact(name: String, phone: String)
 }
@@ -52,9 +57,11 @@ class InMemorySessionStorage(
         phone: String,
         preferredMode: TravelMode,
         avatarTone: AvatarTone,
+        userId: String,
     ) {
         _state.update {
             it.copy(
+                userId = userId,
                 name = name,
                 phone = phone,
                 preferredMode = preferredMode,
@@ -88,6 +95,7 @@ class SharedPreferencesSessionStorage(
         return SessionState(
             hasCompletedOnboarding = prefs.getBoolean(KEY_ONBOARDING, false),
             isSignedIn = prefs.getBoolean(KEY_SIGNED_IN, false),
+            userId = prefs.getString(KEY_USER_ID, "").orEmpty(),
             name = prefs.getString(KEY_NAME, "").orEmpty(),
             phone = prefs.getString(KEY_PHONE, "").orEmpty(),
             preferredMode = runCatching { TravelMode.valueOf(modeName.orEmpty()) }
@@ -114,8 +122,10 @@ class SharedPreferencesSessionStorage(
         phone: String,
         preferredMode: TravelMode,
         avatarTone: AvatarTone,
+        userId: String,
     ) {
         prefs.edit()
+            .putString(KEY_USER_ID, userId)
             .putString(KEY_NAME, name)
             .putString(KEY_PHONE, phone)
             .putString(KEY_MODE, preferredMode.name)
@@ -123,6 +133,7 @@ class SharedPreferencesSessionStorage(
             .apply()
         _state.update {
             it.copy(
+                userId = userId,
                 name = name,
                 phone = phone,
                 preferredMode = preferredMode,
@@ -148,6 +159,7 @@ class SharedPreferencesSessionStorage(
         const val PREFS_NAME = "waysync_session"
         private const val KEY_ONBOARDING = "has_completed_onboarding"
         private const val KEY_SIGNED_IN = "is_signed_in"
+        private const val KEY_USER_ID = "user_id"
         private const val KEY_NAME = "name"
         private const val KEY_PHONE = "phone"
         private const val KEY_MODE = "preferred_mode"

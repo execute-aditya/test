@@ -18,9 +18,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class ProfileUiState(
-    val name: String = "Aditya",
-    val initials: String = "AD",
-    val phone: String = "+91 98765 43210",
+    val name: String = "",
+    val initials: String = "",
+    val phone: String = "",
     val tripCount: Int = 0,
     val totalDistanceKm: Int = 0,
     val groupCount: Int = 0,
@@ -45,9 +45,9 @@ class ProfileViewModel @Inject constructor(
     ) { user, groupList, tripList, userSettings ->
         val totalMeters = tripList.sumOf { it.distanceMeters ?: 0 }
         ProfileUiState(
-            name = user?.name ?: "Aditya",
-            initials = user?.initials ?: "AD",
-            phone = user?.phone ?: "+91 98765 43210",
+            name = user?.name ?: "",
+            initials = user?.initials ?: "",
+            phone = user?.phone ?: "",
             tripCount = tripList.size,
             totalDistanceKm = (totalMeters / 1000).coerceAtLeast(0),
             groupCount = groupList.size,

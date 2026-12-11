@@ -87,6 +87,7 @@ data class RouteOption(
     val polyline: List<GeoPoint>,
     val hasTolls: Boolean = false,
     val steps: List<RouteStep> = emptyList(),
+    val isEstimate: Boolean = false,
 )
 
 data class SyncArrival(val eta: Instant, val arrivedAt: Instant? = null) {

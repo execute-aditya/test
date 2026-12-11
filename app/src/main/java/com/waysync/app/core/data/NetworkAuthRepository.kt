@@ -10,7 +10,7 @@ import com.waysync.app.core.network.TokenStorage
 import com.waysync.app.core.network.UpdateProfileRequestDto
 import com.waysync.app.core.network.WaySyncApi
 import com.waysync.app.core.network.toDomain
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Network-backed [AuthRepository] for Phase 2 Slice 2A.
  * Persists JWTs in [TokenStorage] and mirrors profile/session flags into [SessionStorage].
- * Falls back to [fallback] only when the local dev backend is unreachable ([IOException]).
  */
 class NetworkAuthRepository(
     private val authApi: AuthApi,
@@ -38,13 +37,11 @@ class NetworkAuthRepository(
             sessionStorage.setSignedIn(false)
             return null
         }
-        val name = saved.name.ifBlank { "Aditya" }
         return User(
-            id = "aditya",
-            name = name,
-            phone = saved.phone.ifBlank { "+91 98765 43210" },
+            id = saved.userId,
+            name = saved.displayName,
+            phone = saved.phone,
             defaultMode = saved.preferredMode,
-            initials = name.take(2).uppercase(),
             avatarTone = saved.avatarTone,
         )
     }
@@ -60,6 +57,8 @@ class NetworkAuthRepository(
             val domain = response.user.toDomain()
             applySignedInUser(domain)
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         }
@@ -94,13 +93,14 @@ class NetworkAuthRepository(
     }
 
     private fun applySignedInUser(account: User) {
-        user.value = account
         sessionStorage.saveProfile(
+            userId = account.id,
             name = account.name,
             phone = account.phone,
             preferredMode = account.defaultMode,
             avatarTone = account.avatarTone,
         )
         sessionStorage.setSignedIn(true)
+        user.value = account
     }
 }

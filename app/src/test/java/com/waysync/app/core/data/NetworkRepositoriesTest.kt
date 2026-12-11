@@ -5,7 +5,10 @@ import com.waysync.app.core.model.GroupRole
 import com.waysync.app.core.model.TravelMode
 import com.waysync.app.core.network.*
 import java.time.Instant
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import retrofit2.Call
@@ -40,6 +43,8 @@ class NetworkRepositoriesTest {
     }
 
     private class FakeWaySyncApi : WaySyncApi {
+        var routeDelay = 0L
+        var routeCalls = 0
         private var currentUser = UserDto(
             id = "u-1",
             name = "Aditya",
@@ -132,8 +137,10 @@ class NetworkRepositoriesTest {
             tripId: String,
             mode: String,
             avoidTolls: Boolean,
-        ): List<RouteOptionDto> = listOf(
-            RouteOptionDto(
+        ): List<RouteOptionDto> {
+            routeCalls++
+            delay(routeDelay)
+            return listOf(RouteOptionDto(
                 id = "rt-1",
                 tripId = tripId,
                 userId = currentUser.id,
@@ -144,8 +151,8 @@ class NetworkRepositoriesTest {
                 distanceM = 74_000,
                 durationS = 6_720,
                 hasTolls = false,
-            ),
-        )
+            ))
+        }
 
         override suspend fun selectRoute(tripId: String, body: SelectRouteRequestDto): TripDto = getTrip(tripId)
 
@@ -194,6 +201,37 @@ class NetworkRepositoriesTest {
         override suspend fun listMyTrips(): List<TripDto> = trips.toList()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun slowRoutesShareOneRequestAndReplacePreviewAfterTimeout() = runTest {
+        val api = FakeWaySyncApi().apply { routeDelay = 2_500 }
+        val tokens = InMemoryTokenStorage().apply { saveTokens("access", "refresh") }
+        val ws = TripWebSocketClient(okhttp3.OkHttpClient(), tokens, kotlinx.serialization.json.Json)
+        val repo = NetworkTripRepository(null, api, tokens, ws, FakeWaySyncRepository(), scope = backgroundScope)
+        val trip = repo.createTrip(
+            "g-1", "Sunday ride", "Ride",
+            com.waysync.app.core.model.Place("Panvel", com.waysync.app.core.model.GeoPoint(18.99, 73.11)),
+            com.waysync.app.core.model.Place("Tiger Point", com.waysync.app.core.model.GeoPoint(18.69, 73.37)),
+            TravelMode.CAR, Instant.now(),
+        )
+        testScheduler.runCurrent()
+        assertEquals(1, api.routeCalls) // Trip creation started prefetch before the screen opened.
+        val first = async { repo.getRouteOptions(trip.id, TravelMode.CAR, false) }
+        val second = async { repo.getRouteOptions(trip.id, TravelMode.CAR, false) }
+        val preview = first.await()
+        assertEquals(1_500L, testScheduler.currentTime)
+        assertTrue(preview.single().isEstimate)
+        assertTrue(runCatching { repo.selectRoute(trip.id, preview.single().id) }.isFailure)
+        assertEquals(preview, second.await())
+        assertEquals(preview, repo.trips.value.single().routes)
+        delay(1_001)
+        assertEquals("rt-1", repo.trips.value.single().routes.single().id)
+        assertEquals(1, api.routeCalls)
+        val before = testScheduler.currentTime
+        assertEquals("rt-1", repo.getRouteOptions(trip.id, TravelMode.CAR, false).single().id)
+        assertEquals(before, testScheduler.currentTime)
+    }
+
     @Test
     fun networkAuthAndGroupRepositoriesPersistTokensAndSyncSession() = runBlocking {
         val authApi = FakeAuthApi()
@@ -214,6 +252,11 @@ class NetworkRepositoriesTest {
         assertEquals("access-123", tokens.accessToken())
         assertEquals("refresh-456", tokens.refreshToken())
         assertTrue(session.state.value.isSignedIn)
+
+        assertTrue(session.state.value.isProfileComplete)
+        assertEquals("Aditya", session.state.value.displayName)
+        val restored = NetworkAuthRepository(authApi, api, tokens, session, fallback)
+        assertEquals(authRepo.currentUser.value, restored.currentUser.value)
 
         authRepo.updateProfile("Aditya K", TravelMode.BICYCLE, AvatarTone.NAVY)
         assertEquals("Aditya K", authRepo.currentUser.value?.name)

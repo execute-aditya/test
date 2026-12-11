@@ -12,6 +12,7 @@ import com.waysync.app.core.model.EmergencyContact
 import com.waysync.app.core.model.TravelMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -22,8 +23,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class AuthStep { OTP, PROFILE, HOME }
-enum class StartupDestination { ONBOARDING, SIGN_IN, HOME }
-enum class AuthError { PHONE, CODE, NAME, CONTACT }
+enum class StartupDestination { ONBOARDING, SIGN_IN, PROFILE_SETUP, HOME }
+enum class AuthError { PHONE, CODE, NAME, CONTACT, SAVE }
 
 data class AuthUiState(
     val phone: String = "",
@@ -52,6 +53,11 @@ class AuthViewModel @Inject constructor(
     val navigation = steps.receiveAsFlow()
     private var countdown: Job? = null
 
+    init {
+        val session = sessionStorage.state.value
+        if (session.isSignedIn && !session.isProfileComplete) loadExistingProfile()
+    }
+
     fun startupDestination(): StartupDestination {
         val session = sessionStorage.state.value
         if (session.isSignedIn && auth is NetworkAuthRepository && tokenStorage.accessToken().isNullOrBlank()) {
@@ -59,7 +65,8 @@ class AuthViewModel @Inject constructor(
             return StartupDestination.SIGN_IN
         }
         return when {
-            session.isSignedIn -> StartupDestination.HOME
+            session.isProfileComplete -> StartupDestination.HOME
+            session.isSignedIn -> StartupDestination.PROFILE_SETUP
             session.hasCompletedOnboarding -> StartupDestination.SIGN_IN
             else -> StartupDestination.ONBOARDING
         }
@@ -117,7 +124,12 @@ class AuthViewModel @Inject constructor(
         val input = state.value
         viewModelScope.launch {
             if (input.code.length == 6 && auth.verifyOtp(input.formattedPhone, input.code)) {
-                openProfile()
+                if (auth.currentUser.value?.name.isNullOrBlank()) {
+                    openProfile()
+                } else {
+                    changePhone()
+                    steps.send(AuthStep.HOME)
+                }
             } else {
                 state.update { it.copy(error = AuthError.CODE) }
             }
@@ -133,12 +145,7 @@ class AuthViewModel @Inject constructor(
 
     private suspend fun openProfile() {
         changePhone()
-        val account = checkNotNull(auth.currentUser.value)
-        val contact = settings.settings.value.emergencyContacts.firstOrNull()
-        state.update {
-            it.copy(name = account.name, mode = account.defaultMode, avatarTone = account.avatarTone,
-                contactName = contact?.name.orEmpty(), contactPhone = contact?.phone.orEmpty())
-        }
+        loadExistingProfile()
         steps.send(AuthStep.PROFILE)
     }
 
@@ -147,7 +154,7 @@ class AuthViewModel @Inject constructor(
         val contact = settings.settings.value.emergencyContacts.firstOrNull()
         state.update {
             it.copy(
-                name = account.name,
+                name = account.name.trim(),
                 mode = account.defaultMode,
                 avatarTone = account.avatarTone,
                 contactName = contact?.name.orEmpty(),
@@ -178,7 +185,14 @@ class AuthViewModel @Inject constructor(
         state.update { it.copy(error = error) }
         if (error != null) return
         viewModelScope.launch {
-            auth.updateProfile(draft.name.trim(), draft.mode, draft.avatarTone)
+            try {
+                auth.updateProfile(draft.name.trim(), draft.mode, draft.avatarTone)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                state.update { it.copy(error = AuthError.SAVE) }
+                return@launch
+            }
             val current = settings.settings.value
             val contacts = if (hasContact) {
                 listOf(EmergencyContact(draft.contactName.trim(), draft.contactPhone.trim()))

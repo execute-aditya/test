@@ -32,7 +32,7 @@ internal fun UserDto.toDomain(): User {
         name = name,
         phone = phone.orEmpty(),
         defaultMode = mode,
-        initials = name.trim().take(2).uppercase().ifBlank { "AD" },
+        initials = name.trim().take(2).uppercase(),
         avatarTone = tone,
     )
 }

@@ -42,7 +42,7 @@ class TripsViewModel @Inject constructor(
 
     val trips: StateFlow<List<Trip>> = tripRepo.trips
     val groups: StateFlow<List<Group>> = groupRepo.groups
-    val currentUserId: String get() = auth.currentUser.value?.id ?: "aditya"
+    val currentUserId: String get() = auth.currentUser.value?.id.orEmpty()
 
     private val routeReady = Channel<String>(Channel.BUFFERED)
     val navigateToRoutes = routeReady.receiveAsFlow()
@@ -97,7 +97,7 @@ class TripsViewModel @Inject constructor(
                     scheduledAt = current.scheduledAt,
                 )
             }.onSuccess { created ->
-                preloadRouteOptions(created.id, current.mode)
+                loadRouteOptions(created.id, current.mode)
                 routeReady.send(created.id)
             }.onFailure { err ->
                 draft.update { it.copy(error = err.message ?: "Could not create trip.") }
@@ -114,14 +114,12 @@ class TripsViewModel @Inject constructor(
         }
     }
 
-    fun preloadRouteOptions(tripId: String, mode: TravelMode? = null) {
+    fun loadRouteOptions(tripId: String, mode: TravelMode? = null) {
         val chosenMode = mode ?: tripRepo.trips.value.firstOrNull { it.id == tripId }
             ?.members?.firstOrNull { it.user.id == currentUserId }?.mode
             ?: auth.currentUser.value?.defaultMode
             ?: TravelMode.MOTORCYCLE
-        viewModelScope.launch {
-            runCatching { tripRepo.getRouteOptions(tripId, chosenMode, avoidTolls = false) }
-        }
+        refreshRouteOptions(tripId, chosenMode, avoidTolls = false)
     }
 
     fun refreshRouteOptions(tripId: String, mode: TravelMode, avoidTolls: Boolean) {

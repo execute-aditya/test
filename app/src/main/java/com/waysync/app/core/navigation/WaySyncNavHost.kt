@@ -150,6 +150,9 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                                         }
                                     }
                                 }
+                                StartupDestination.PROFILE_SETUP -> navController.navigate(AuthProfileSetup) {
+                                    popUpTo<Splash> { inclusive = true }
+                                }
                                 StartupDestination.SIGN_IN -> navController.navigate(AuthGraph) {
                                     popUpTo<Splash> { inclusive = true }
                                 }
@@ -375,11 +378,12 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     val args = entry.toRoute<RouteOptions>()
                     val vm: TripsViewModel = hiltViewModel()
                     val trips by vm.trips.collectAsStateWithLifecycle()
-                    LaunchedEffect(args.tripId) {
-                        vm.preloadRouteOptions(args.tripId)
+                    val trip = trips.firstOrNull { it.id == args.tripId }
+                    LaunchedEffect(trip?.id) {
+                        trip?.let { vm.loadRouteOptions(it.id) }
                     }
                     RouteOptionsScreen(
-                        trip = trips.firstOrNull { it.id == args.tripId },
+                        trip = trip,
                         currentUserId = vm.currentUserId,
                         onSwitchMode = { mode -> vm.switchModeOnTrip(args.tripId, mode) },
                         onToggleAvoidTolls = { mode, avoid -> vm.refreshRouteOptions(args.tripId, mode, avoid) },

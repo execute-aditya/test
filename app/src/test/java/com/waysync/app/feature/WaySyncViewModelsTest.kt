@@ -1,6 +1,7 @@
 package com.waysync.app.feature
 
 import com.waysync.app.core.data.FakeWaySyncRepository
+import com.waysync.app.core.data.GroupRepository
 import com.waysync.app.core.location.TripSession
 import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
 import com.waysync.app.core.navigation.VoicePromptSpeaker
@@ -20,6 +21,7 @@ import com.waysync.app.feature.safety.SafetyViewModel
 import com.waysync.app.feature.trips.TripsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -54,7 +56,10 @@ class WaySyncViewModelsTest {
         val job = launch { vm.homeState.collect() }
         advanceUntilIdle()
 
-        assertEquals("Aditya", vm.homeState.value.userName)
+        assertEquals("", vm.homeState.value.userName)
+        repo.updateProfile("Meera", TravelMode.CAR)
+        advanceUntilIdle()
+        assertEquals("Meera", vm.homeState.value.userName)
         assertEquals("Lonavala Sunday Run", vm.homeState.value.activeTrip?.name)
         assertEquals(2, vm.homeState.value.unreadCount)
 
@@ -62,6 +67,34 @@ class WaySyncViewModelsTest {
         advanceUntilIdle()
         assertEquals(0, vm.homeState.value.unreadCount)
         job.cancel()
+    }
+
+    @Test
+    fun groupRefreshUpdatesBothScreensWithoutOverlappingRequests() = runTest(dispatcher) {
+        val repo = FakeWaySyncRepository()
+        val full = repo.groups.value.first()
+        val groups = object : GroupRepository by repo {
+            override val groups = MutableStateFlow(listOf(full.copy(members = full.members.take(1))))
+            var calls = 0
+            override suspend fun refreshGroups() {
+                calls++
+                kotlinx.coroutines.delay(5_000)
+                groups.value = listOf(full)
+            }
+        }
+        val vm = GroupsViewModel(repo, groups, repo)
+        backgroundScope.launch { vm.groupsState.collect() }
+        vm.refreshGroups()
+        testScheduler.advanceTimeBy(4_000)
+        assertEquals(1, vm.groupsState.value.groups.single().members.size)
+        vm.refreshGroups()
+        testScheduler.advanceTimeBy(1_001)
+        assertEquals(1, groups.calls)
+        assertEquals(full.members, vm.groupsState.value.groups.single().members)
+        assertEquals(full.members, vm.allGroups.value.single().members)
+        vm.refreshGroups()
+        advanceUntilIdle()
+        assertEquals(2, groups.calls)
     }
 
     @Test

@@ -14,6 +14,9 @@ from app.modules.routing.provider import (
 )
 
 
+ROUTING_TIMEOUT_SECONDS = 2.5
+
+
 def geodesic_meters(a: GeoCoord, b: GeoCoord) -> float:
     r = 6_371_000.0
     d_lat = math.radians(b.lat - a.lat)
@@ -198,10 +201,15 @@ class GoogleRoutesProvider(RoutingProvider):
         }.get(m, "DRIVE")
 
         try:
-            return await self._call_compute_routes(origin, destination, m, google_mode, avoid_tolls, note=None)
-        except Exception:
-            if google_mode == "TWO_WHEELER":
+            # HTTPX timeouts apply per phase. Bound the entire request including any profile retry.
+            async with asyncio.timeout(ROUTING_TIMEOUT_SECONDS):
                 try:
+                    return await self._call_compute_routes(origin, destination, m, google_mode, avoid_tolls, note=None)
+                except (httpx.HTTPStatusError, ValueError) as exc:
+                    if google_mode != "TWO_WHEELER":
+                        raise
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code != 400:
+                        raise
                     return await self._call_compute_routes(
                         origin,
                         destination,
@@ -210,8 +218,7 @@ class GoogleRoutesProvider(RoutingProvider):
                         avoid_tolls,
                         note="Motorcycle uses the car profile in this region.",
                     )
-                except Exception:
-                    pass
+        except Exception:
             return await self._fallback.get_routes(origin, destination, mode, avoid_tolls)
 
     async def _call_compute_routes(
@@ -238,7 +245,7 @@ class GoogleRoutesProvider(RoutingProvider):
                 "routes.legs.steps.staticDuration,routes.legs.steps.startLocation,routes.legs.steps.endLocation"
             ),
         }
-        async with httpx.AsyncClient(timeout=2.5) as client:
+        async with httpx.AsyncClient(timeout=ROUTING_TIMEOUT_SECONDS) as client:
             resp = await client.post(
                 "https://routes.googleapis.com/directions/v2:computeRoutes",
                 json=body,
@@ -344,7 +351,10 @@ class OpenRouteServiceProvider(RoutingProvider):
             body["options"] = {"avoid_features": ["tollways"]}
 
         try:
-            async with httpx.AsyncClient(timeout=2.5) as client:
+            async with (
+                asyncio.timeout(ROUTING_TIMEOUT_SECONDS),
+                httpx.AsyncClient(timeout=ROUTING_TIMEOUT_SECONDS) as client,
+            ):
                 resp = await client.post(
                     f"https://api.openrouteservice.org/v2/directions/{profile}/json",
                     json=body,

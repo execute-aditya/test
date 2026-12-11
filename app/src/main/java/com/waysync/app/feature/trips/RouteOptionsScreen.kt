@@ -48,7 +48,7 @@ fun RouteOptionsScreen(
 
     val availableRoutes = remember(trip.routes, currentUserId, currentMode, avoidTolls) {
         val mine = trip.routes.filter { it.userId == (me?.user?.id ?: currentUserId) && it.mode == currentMode }
-        if (avoidTolls) mine.filterNot { it.hasTolls }.ifEmpty { mine } else mine
+        if (avoidTolls) mine.filterNot { it.hasTolls } else mine
     }
 
     var selectedRouteId by remember(trip.id, currentMode, availableRoutes) {
@@ -145,7 +145,7 @@ fun RouteOptionsScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        val fastestId = availableRoutes.minByOrNull { it.durationSeconds }?.id
+                        val fastestId = availableRoutes.filterNot { it.isEstimate }.minByOrNull { it.durationSeconds }?.id
                         availableRoutes.forEach { route ->
                             RouteOptionCard(
                                 route = route,
@@ -179,7 +179,7 @@ fun RouteOptionsScreen(
                     Spacer(Modifier.height(8.dp))
                     WaySyncPrimaryButton(
                         text = "Use this route",
-                        enabled = selectedRouteId.isNotBlank(),
+                        enabled = availableRoutes.any { it.id == selectedRouteId && !it.isEstimate },
                         onClick = { onUseRoute(selectedRouteId) },
                     )
                 }

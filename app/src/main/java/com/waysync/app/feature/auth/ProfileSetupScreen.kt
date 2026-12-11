@@ -79,7 +79,7 @@ fun ProfileSetupScreen(
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(96.dp)) {
                         InitialsAvatar(
-                            initials = uiState.name.ifBlank { "A" },
+                            initials = uiState.name.trim().take(1),
                             background = uiState.avatarTone.color,
                             size = 96.dp,
                         )
@@ -225,6 +225,13 @@ fun ProfileSetupScreen(
             }
 
             Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
+                if (uiState.error == AuthError.SAVE) {
+                    Text(
+                        text = stringResource(R.string.profile_save_failed),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = WaySyncColors.SecondaryText,
+                    )
+                }
                 WaySyncPrimaryButton(
                     text = stringResource(R.string.continue_label),
                     onClick = onContinue,

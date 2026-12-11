@@ -38,7 +38,7 @@ class FakeWaySyncRepositoryTest {
         assertEquals(GroupRole.ADMIN, groups.groups.value.first().members[1].role)
         assertEquals("Lonavala Sunday Run", active.name)
         assertEquals("Khopoli Chai Stop", active.activeSyncPoint!!.place.name)
-        assertEquals(listOf("Aditya", "Rohan", "Sneha", "Imran", "Priya"), active.members.map { it.user.name })
+        assertEquals(listOf("", "Rohan", "Sneha", "Imran", "Priya"), active.members.map { it.user.name })
         assertEquals(4, active.members.count { it.sharing == SharingState.SHARING })
         assertEquals(5, active.selectedRoutes.size)
         assertTrue(trips.trips.value.any { it.status == TripStatus.COMPLETED })

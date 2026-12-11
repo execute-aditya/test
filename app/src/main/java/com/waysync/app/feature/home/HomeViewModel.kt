@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
-    val userName: String = "Aditya",
+    val userName: String = "",
     val unreadCount: Int = 0,
     val activeTrip: Trip? = null,
     val activeTripGroupName: String = "",
@@ -64,7 +64,7 @@ class HomeViewModel @Inject constructor(
             .maxByOrNull { it.endedAt ?: it.scheduledAt }
 
         HomeUiState(
-            userName = user?.name ?: "Aditya",
+            userName = user?.name ?: "",
             unreadCount = notifications.count { !it.isRead },
             activeTrip = active,
             activeTripGroupName = active?.let { groupById[it.groupId]?.name }.orEmpty(),

@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.waysync.app.core.data.FakeWaySyncRepository
+import com.waysync.app.core.data.InMemorySessionStorage
+import com.waysync.app.core.data.SessionState
 import com.waysync.app.core.model.TravelMode
 import com.waysync.app.core.model.TripStatus
 import java.io.File
@@ -25,7 +27,10 @@ class WaySyncComponentsTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun liveMapMarkersReceiveTouches() {
-        val trip = FakeWaySyncRepository().trips.value.first { it.status == TripStatus.ACTIVE }
+        val session = InMemorySessionStorage(
+            SessionState(isSignedIn = true, name = "Aditya"),
+        )
+        val trip = FakeWaySyncRepository(sessionStorage = session).trips.value.first { it.status == TripStatus.ACTIVE }
         var selection = ""
         compose.setContent {
             WaySyncTheme {
