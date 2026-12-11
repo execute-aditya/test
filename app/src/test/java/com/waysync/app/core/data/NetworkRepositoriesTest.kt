@@ -172,6 +172,8 @@ class NetworkRepositoriesTest {
 
         override suspend fun deleteSyncPoint(syncPointId: String) {}
 
+        override suspend fun getActiveSos(tripId: String): List<SosEventDto> = emptyList()
+
         override suspend fun triggerSos(tripId: String, body: SosTriggerRequestDto): SosEventDto =
             SosEventDto(
                 id = "sos-1",

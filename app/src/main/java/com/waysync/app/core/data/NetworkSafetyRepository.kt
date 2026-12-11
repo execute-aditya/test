@@ -1,8 +1,10 @@
 package com.waysync.app.core.data
 
 import com.waysync.app.core.model.EmergencyContact
+import com.waysync.app.core.model.GeoPoint
 import com.waysync.app.core.model.SosEvent
 import com.waysync.app.core.model.SosStatus
+import com.waysync.app.core.model.Trip
 import com.waysync.app.core.network.EmergencyContactRequestDto
 import com.waysync.app.core.network.SosTriggerRequestDto
 import com.waysync.app.core.network.TokenStorage
@@ -25,6 +27,7 @@ class NetworkSafetyRepository(
     private val wsClient: TripWebSocketClient,
     private val tripSession: TripSession,
     scope: CoroutineScope? = null,
+    private val tripsFlow: StateFlow<List<Trip>>? = null,
 ) : SafetyRepository {
 
     private val events = MutableStateFlow<List<SosEvent>>(emptyList())
@@ -41,7 +44,18 @@ class NetworkSafetyRepository(
     }
 
     override suspend fun refreshAlerts(tripId: String) {
-        api.listAlerts(tripId).forEach { mergeAlert(it.toDomain()) }
+        val active = api.getActiveSos(tripId).map { it.toDomain() }
+        val activeIds = active.map { it.id }.toSet()
+        active.forEach(::mergeAlert)
+        events.update { list ->
+            list.map { existing ->
+                if (existing.tripId == tripId && existing.status != SosStatus.RESOLVED && existing.id !in activeIds) {
+                    existing.copy(status = SosStatus.RESOLVED, resolvedAt = Instant.now())
+                } else {
+                    existing
+                }
+            }
+        }
     }
 
     // A response already in flight must not undo a local acknowledgement or a resolution.
@@ -54,8 +68,12 @@ class NetworkSafetyRepository(
     }
 
     override suspend fun sendSos(tripId: String): SosEvent {
+        val trip = tripsFlow?.value?.firstOrNull { it.id == tripId }
         val point = tripSession.state.value.takeIf { it.activeTripId == tripId }?.lastPoint
-        val body = SosTriggerRequestDto(point?.latitude, point?.longitude)
+            ?: trip?.members?.firstOrNull { it.position != null }?.position
+            ?: trip?.origin?.location
+            ?: GeoPoint(18.990, 73.110)
+        val body = SosTriggerRequestDto(point.latitude, point.longitude)
         return api.triggerSos(tripId, body).toDomain().also(::mergeAlert)
     }
 

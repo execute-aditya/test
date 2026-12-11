@@ -109,12 +109,14 @@ abstract class RepositoryModule {
             tokenStorage: TokenStorage,
             wsClient: TripWebSocketClient,
             tripSession: com.waysync.app.core.location.TripSession,
+            tripRepository: NetworkTripRepository,
         ) = NetworkSafetyRepository(
             api = api,
             tokenStorage = tokenStorage,
             wsClient = wsClient,
             tripSession = tripSession,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            tripsFlow = tripRepository.trips,
         )
     }
 }

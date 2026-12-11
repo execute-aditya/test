@@ -136,7 +136,6 @@ internal class SampleData(private val now: Instant) {
         AppNotification("joined", NotificationType.MEMBER_JOINED, "Sneha joined Sunday Riders Panvel",
             now.minus(Duration.ofDays(1)), "sunday", isRead = true),
     )
-    val incomingSos = SosEvent("sneha-help", active.id, sneha.id, snehaPosition, now.minusSeconds(6))
 }
 
 internal fun routeOptions(

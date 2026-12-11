@@ -53,7 +53,7 @@ class FakeWaySyncRepository(
         ),
     )
     private val inbox = MutableStateFlow(seed.notifications)
-    private val alerts = MutableStateFlow(listOf(seed.incomingSos))
+    private val alerts = MutableStateFlow<List<SosEvent>>(emptyList())
     private val invitations = mutableMapOf(seed.invitation.inviteCode to seed.invitation)
 
     override val currentUser = user.asStateFlow()

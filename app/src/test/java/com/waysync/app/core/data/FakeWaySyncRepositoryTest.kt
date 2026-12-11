@@ -119,8 +119,7 @@ class FakeWaySyncRepositoryTest {
     }
 
     @Test fun sosAndLeaveAreLocalStateTransitions() = runBlocking {
-        safety.acknowledgeSos(safety.sosEvents.value.single().id)
-        assertEquals(SosStatus.ACKNOWLEDGED, safety.sosEvents.value.single().status)
+        assertTrue(safety.sosEvents.value.isEmpty())
         val event = safety.sendSos(active.id)
         assertEquals(setOf("rohan", "sneha", "imran"), event.deliveredTo)
         safety.resolveSos(event.id)

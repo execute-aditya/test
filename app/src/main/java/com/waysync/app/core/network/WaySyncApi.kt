@@ -407,7 +407,10 @@ interface WaySyncApi {
     @GET("trips/{id}/alerts")
     suspend fun listAlerts(@Path("id") tripId: String): List<SosEventDto>
 
-    @POST("trips/{id}/alerts")
+    @GET("trips/{id}/sos")
+    suspend fun getActiveSos(@Path("id") tripId: String): List<SosEventDto>
+
+    @POST("trips/{id}/sos")
     suspend fun triggerSos(
         @Path("id") tripId: String,
         @Body body: SosTriggerRequestDto,
