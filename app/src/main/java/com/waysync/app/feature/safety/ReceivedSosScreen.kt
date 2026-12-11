@@ -46,14 +46,14 @@ fun ReceivedSosScreen(
 ) {
     val context = LocalContext.current
     val sender = trip?.members?.firstOrNull { it.user.id == event?.userId }?.user
-    val senderName = sender?.name ?: "Sneha"
-    val senderInitials = sender?.initials?.take(1) ?: "S"
+    val senderName = sender?.name?.takeIf { it.isNotBlank() } ?: "Group member"
+    val senderInitials = sender?.initials?.take(1) ?: "?"
     val senderPos = event?.location ?: trip?.members?.firstOrNull { it.user.id == event?.userId }?.position
     val selfPos = trip?.members?.firstOrNull { it.user.id == currentUserId }?.position
     val kmText = if (senderPos != null && selfPos != null) {
         String.format(Locale.US, "%.1f km from you", selfPos.distanceKmTo(senderPos))
-    } else "2.4 km from you"
-    val updatedText = event?.createdAt?.let { formatRelativeTime(it, Instant.now()) } ?: "6 s ago"
+    } else "Distance unavailable"
+    val updatedText = event?.createdAt?.let { formatRelativeTime(it, Instant.now()) } ?: "time unavailable"
 
     Surface(color = WaySyncColors.Surface) {
         Column(
@@ -174,11 +174,8 @@ fun ReceivedSosScreen(
                 WaySyncPrimaryButton(
                     text = "Navigate to $senderName",
                     icon = Icons.Rounded.Navigation,
-                    onClick = {
-                        val lat = senderPos?.latitude ?: 18.738
-                        val lng = senderPos?.longitude ?: 73.298
-                        onNavigateToMember?.invoke(Place(senderName, GeoPoint(lat, lng)))
-                    },
+                    enabled = senderPos != null,
+                    onClick = { senderPos?.let { onNavigateToMember?.invoke(Place(senderName, it)) } },
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -188,8 +185,9 @@ fun ReceivedSosScreen(
                         text = "Call $senderName",
                         icon = Icons.Rounded.Call,
                         modifier = Modifier.weight(1f),
+                        enabled = !sender?.phone.isNullOrBlank(),
                         onClick = {
-                            val phone = sender?.phone ?: "+91 98765 43212"
+                            val phone = sender?.phone.orEmpty()
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
                             }

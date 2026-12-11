@@ -186,7 +186,7 @@ class TurnByTurnNavigationEngine private constructor(
         tripRepo = tripRepo,
         speaker = AndroidTtsSpeaker(context),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        simulationStepDelayMs = 1_000L,
+        simulationStepDelayMs = 2_000L,
     )
 
     internal constructor(
@@ -201,7 +201,6 @@ class TurnByTurnNavigationEngine private constructor(
     private val _state = MutableStateFlow(NavigationUiState())
     val state: StateFlow<NavigationUiState> = _state.asStateFlow()
 
-    private var sessionJob: Job? = null
     private var simJob: Job? = null
     private var lastRerouteAtMillis: Long = 0L
     private var activeMode: TravelMode = TravelMode.MOTORCYCLE
@@ -265,7 +264,7 @@ class TurnByTurnNavigationEngine private constructor(
         } else 0f
 
         simJob?.cancel()
-        sessionJob?.cancel()
+        tripSession.setSimulating(false)
         lastRerouteAtMillis = 0L
 
         val firstStep = baseRoute.steps.firstOrNull()
@@ -292,15 +291,6 @@ class TurnByTurnNavigationEngine private constructor(
 
         if (!_state.value.isVoiceMuted && firstStep != null) {
             speaker.speak(firstStep.instruction)
-        }
-
-        sessionJob = scope.launch {
-            tripSession.state.collect { s ->
-                val cur = _state.value
-                if (!cur.isNavigating || cur.isSimulating) return@collect
-                val pt = s.lastPoint ?: return@collect
-                onLocationUpdate(pt, s.lastBearingDeg)
-            }
         }
     }
 
@@ -408,6 +398,7 @@ class TurnByTurnNavigationEngine private constructor(
         if (current.isSimulating) {
             simJob?.cancel()
             simJob = null
+            tripSession.setSimulating(false)
             _state.update { it.copy(isSimulating = false) }
             return
         }
@@ -415,22 +406,28 @@ class TurnByTurnNavigationEngine private constructor(
         val poly = current.activeRoute?.polyline ?: return
         if (poly.size < 2) return
 
+        tripSession.setSimulating(true)
         _state.update { it.copy(isSimulating = true) }
         simJob = scope.launch {
-            val totalTicks = 24
-            var prev = poly.first()
-            for (tick in 1..totalTicks) {
+            // Include maneuver vertices even when the route is much longer than the demo.
+            val stride = (poly.size / 24).coerceAtLeast(1)
+            val turns = current.steps.map { it.endLocation }.toSet()
+            val points = poly.filterIndexed { index, point ->
+                index % stride == 0 || point in turns || index == poly.lastIndex
+            }
+            var prev = points.first()
+            for (pt in points) {
                 if (!isActive || !_state.value.isNavigating) break
-                val pt = NavigationMath.interpolateAlongPolyline(poly, tick.toDouble() / totalTicks)
-                val brng = if (NavigationMath.distanceMeters(prev, pt) > 1.0) {
-                    NavigationMath.bearingDegrees(prev, pt)
-                } else {
-                    _state.value.userBearingDeg
-                }
+                val bearing = if (pt == prev) current.userBearingDeg else NavigationMath.bearingDegrees(prev, pt)
                 prev = pt
-                onLocationUpdate(pt, brng)
+                if (tripSession.state.value.activeTripId == current.tripId) {
+                    tripSession.updateLocation(pt, 36, java.time.Instant.now(), bearing, simulated = true)
+                } else {
+                    onLocationUpdate(pt, bearing)
+                }
                 delay(simulationStepDelayMs)
             }
+            tripSession.setSimulating(false)
             _state.update { it.copy(isSimulating = false) }
         }
     }
@@ -438,8 +435,7 @@ class TurnByTurnNavigationEngine private constructor(
     fun stopNavigation() {
         simJob?.cancel()
         simJob = null
-        sessionJob?.cancel()
-        sessionJob = null
+        tripSession.setSimulating(false)
         speaker.stop()
         _state.value = NavigationUiState(isVoiceMuted = _state.value.isVoiceMuted)
     }

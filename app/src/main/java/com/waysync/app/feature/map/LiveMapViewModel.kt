@@ -1,6 +1,17 @@
 package com.waysync.app.feature.map
 
 import androidx.lifecycle.ViewModel
+import com.waysync.app.BuildConfig
+import com.waysync.app.core.network.OutgoingLocationFrame
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import androidx.lifecycle.viewModelScope
 import com.waysync.app.core.data.AuthRepository
 import com.waysync.app.core.data.SafetyRepository
@@ -28,7 +39,8 @@ import kotlinx.coroutines.launch
 
 data class LiveMapUiState(
     val activeTrip: Trip? = null,
-    val currentUserId: String = "aditya",
+    val currentUserId: String = "",
+    val joined: Boolean = false,
     val alertDismissed: Boolean = false,
     val focusedMemberId: String? = null,
     val showOnlyMyRoute: Boolean = false,
@@ -37,10 +49,10 @@ data class LiveMapUiState(
 
 @HiltViewModel
 class LiveMapViewModel @Inject constructor(
-    auth: AuthRepository,
+    private val auth: AuthRepository,
     private val tripRepo: TripRepository,
-    safetyRepo: SafetyRepository,
-    tripSession: TripSession,
+    private val safetyRepo: SafetyRepository,
+    private val tripSession: TripSession,
     private val navigationEngine: TurnByTurnNavigationEngine,
 ) : ViewModel() {
 
@@ -54,6 +66,20 @@ class LiveMapViewModel @Inject constructor(
     private val _syncSearch = MutableStateFlow("")
     val syncSearch = _syncSearch.asStateFlow()
 
+    private val selectedId = MutableStateFlow<String?>(null)
+    private val joinedId = MutableStateFlow<String?>(null)
+    private var liveJob: Job? = null
+    private val completed = Channel<String>(Channel.BUFFERED)
+    val completedTrips = completed.receiveAsFlow()
+    val error = MutableStateFlow<String?>(null)
+
+    fun selectTrip(id: String?) {
+        if (id != null && id != selectedId.value) {
+            stopSession()
+            selectedId.value = id
+        }
+    }
+
     val uiState: StateFlow<LiveMapUiState> = combine(
         auth.currentUser,
         tripRepo.trips,
@@ -61,6 +87,8 @@ class LiveMapViewModel @Inject constructor(
         alertDismissed,
         focusedMemberId,
         showOnlyMyRoute,
+        selectedId,
+        joinedId,
     ) { values ->
         val user = values[0] as User?
         @Suppress("UNCHECKED_CAST")
@@ -71,12 +99,17 @@ class LiveMapViewModel @Inject constructor(
         val focused = values[4] as String?
         val mineOnly = values[5] as Boolean
 
-        val active = trips.firstOrNull { it.status == TripStatus.ACTIVE }
-            ?: trips.firstOrNull { it.status == TripStatus.PAUSED }
-        val userId = user?.id ?: "aditya"
-        val incoming = sosList.firstOrNull { it.userId != userId && it.status != SosStatus.RESOLVED }
+        val selected = values[6] as String?
+        val active = if (selected != null) {
+            trips.firstOrNull { it.id == selected && it.status in listOf(TripStatus.ACTIVE, TripStatus.PAUSED) }
+        } else trips.firstOrNull { it.status == TripStatus.ACTIVE } ?: trips.firstOrNull { it.status == TripStatus.PAUSED }
+        val userId = user?.id.orEmpty()
+        val incoming = sosList.firstOrNull {
+            it.tripId == active?.id && it.userId != userId && it.status == SosStatus.SENT
+        }
 
         LiveMapUiState(
+            joined = active != null && active.id == values[7],
             activeTrip = active,
             currentUserId = userId,
             alertDismissed = dismissed,
@@ -87,6 +120,112 @@ class LiveMapViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
 
     val trips: StateFlow<List<Trip>> = tripRepo.trips
+
+    val incomingSosId = uiState.map { if (it.joined) it.incomingSos?.id else null }.distinctUntilChanged()
+
+    init {
+        viewModelScope.launch {
+            tripSession.locationFlow.collect { fix ->
+                val id = joinedId.value ?: return@collect
+                val user = auth.currentUser.value ?: return@collect
+                if (fix.activeTripId != id) return@collect
+                val point = fix.lastPoint ?: return@collect
+                navigationEngine.onLocationUpdate(point, fix.lastBearingDeg)
+                tripRepo.sendLocation(id, user.id, fix.frame())
+            }
+        }
+        viewModelScope.launch {
+            combine(selectedId, trips, auth.currentUser) { id, list, user ->
+                Triple(id, list.firstOrNull { it.id == id }?.status, user?.id)
+            }.distinctUntilChanged().collect { (id, status, user) ->
+                if (id == null) return@collect
+                if (user == null || status == TripStatus.COMPLETED) {
+                    stopSession()
+                    selectedId.value = null
+                    if (user != null) completed.send(id)
+                } else if (status == TripStatus.PAUSED) stopSession()
+            }
+        }
+    }
+
+    private fun TripSessionState.frame() = OutgoingLocationFrame(
+        type = "location", lat = checkNotNull(lastPoint).latitude, lng = lastPoint.longitude,
+        speed = lastSpeedKmh?.div(3.6f), bearing = lastBearingDeg, accuracy = accuracy,
+        ts = checkNotNull(lastUpdatedAt).toString(),
+    )
+
+    private suspend fun poll(action: suspend () -> Unit) {
+        while (currentCoroutineContext().isActive) {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the last snapshot until the next refresh.
+            }
+            delay(4_000)
+        }
+    }
+
+    // Navigation calls this from the resumed map entry only. The live session survives sheets.
+    suspend fun monitorMap(tripId: String?) {
+        if (tripId == null) {
+            poll { tripRepo.refreshMyTrips() }
+            return
+        }
+        selectTrip(tripId)
+        poll {
+            val trip = trips.value.find { it.id == tripId } ?: return@poll
+            if (trip.status == TripStatus.ACTIVE && joinedId.value != tripId) {
+                val user = auth.currentUser.value ?: return@poll
+                val mode = trip.members.find { it.user.id == user.id }?.mode ?: user.defaultMode
+                try {
+                    tripRepo.joinTrip(tripId, mode)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error.value = "Could not join the trip. Retrying…"
+                    tripRepo.refreshTrip(tripId)
+                    return@poll
+                }
+                if (selectedId.value != tripId || auth.currentUser.value?.id != user.id) return@poll
+                val joined = trips.value.find { it.id == tripId && it.status == TripStatus.ACTIVE } ?: return@poll
+                joinedId.value = tripId
+                error.value = null
+                tripSession.start(tripId, joined.name, mode)
+                tripRepo.startLiveTrip(joined, mode)
+                liveJob = viewModelScope.launch {
+                    launch { poll { safetyRepo.refreshAlerts(tripId) } }
+                    launch {
+                        delay(4_000)
+                        poll {
+                            val fix = sessionState.value
+                            if (fix.activeTripId == tripId && fix.lastPoint != null) {
+                                tripRepo.postLocation(tripId, fix.frame())
+                            }
+                        }
+                    }
+                }
+            }
+            tripRepo.refreshTrip(tripId)
+        }
+    }
+
+    fun permissionGranted() {
+        val trip = trips.value.find { it.id == joinedId.value && it.status == TripStatus.ACTIVE } ?: return
+        tripRepo.startLiveTrip(trip, sessionState.value.mode)
+    }
+
+    private fun stopSession() {
+        joinedId.value = null
+        liveJob?.cancel()
+        liveJob = null
+        navigationEngine.stopNavigation()
+        tripSession.stop()
+        tripRepo.stopLiveTrip()
+    }
+
+    override fun onCleared() = stopSession()
 
     fun dismissAlert() {
         alertDismissed.value = true
@@ -118,6 +257,7 @@ class LiveMapViewModel @Inject constructor(
     }
 
     fun toggleSimulation(trip: Trip) {
+        if (!BuildConfig.DEBUG || joinedId.value != trip.id) return
         if (!navigationEngine.state.value.isNavigating) {
             navigationEngine.startNavigation(trip, uiState.value.currentUserId)
         }
@@ -131,10 +271,10 @@ class LiveMapViewModel @Inject constructor(
         }
     }
 
-    fun endTrip(tripId: String, onEnded: () -> Unit) {
+    fun endTrip(tripId: String) {
         viewModelScope.launch {
             runCatching { tripRepo.setTripStatus(tripId, TripStatus.COMPLETED) }
-                .onSuccess { onEnded() }
+                .onFailure { error.value = "Unable to end trip. Check your connection or trip role." }
         }
     }
 
@@ -143,7 +283,7 @@ class LiveMapViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 tripRepo.addSyncPoint(tripId, Place(name.trim(), location), Instant.now().plusSeconds(15 * 60))
-            }.onSuccess { onAdded() }
+            }.onSuccess { onAdded() }.onFailure { error.value = "Could not add sync point. Check your connection or trip role." }
         }
     }
 

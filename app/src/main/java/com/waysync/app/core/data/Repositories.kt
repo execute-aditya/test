@@ -2,6 +2,8 @@ package com.waysync.app.core.data
 
 import com.waysync.app.core.model.*
 import java.time.Instant
+import com.waysync.app.core.network.OutgoingLocationFrame
+import com.waysync.app.core.network.TripSummaryDto
 import kotlinx.coroutines.flow.StateFlow
 
 interface AuthRepository {
@@ -25,6 +27,14 @@ interface GroupRepository {
 
 interface TripRepository {
     val trips: StateFlow<List<Trip>>
+    suspend fun refreshMyTrips() {}
+    suspend fun refreshGroupTrips(groupId: String) {}
+    suspend fun refreshTrip(tripId: String) {}
+    suspend fun fetchTripSummary(tripId: String): TripSummaryDto? = null
+    fun startLiveTrip(trip: Trip, mode: TravelMode) {}
+    fun stopLiveTrip() {}
+    fun sendLocation(tripId: String, userId: String, frame: OutgoingLocationFrame) {}
+    suspend fun postLocation(tripId: String, frame: OutgoingLocationFrame) {}
     suspend fun createTrip(
         groupId: String, name: String, activityLabel: String, origin: Place,
         destination: Place, mode: TravelMode, scheduledAt: Instant,
@@ -40,6 +50,7 @@ interface TripRepository {
 
 interface SafetyRepository {
     val sosEvents: StateFlow<List<SosEvent>>
+    suspend fun refreshAlerts(tripId: String) {}
     suspend fun sendSos(tripId: String): SosEvent
     suspend fun acknowledgeSos(eventId: String)
     suspend fun resolveSos(eventId: String)

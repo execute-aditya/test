@@ -32,11 +32,11 @@ fun SosSentScreen(
     var resentNote by remember { mutableStateOf(false) }
 
     val deliveredNames = remember(event, trip) {
-        if (event == null || trip == null) listOf("Rohan", "Sneha", "Imran")
+        if (event == null || trip == null) emptyList()
         else trip.members.filter { it.user.id in event.deliveredTo }.map { it.user.name }
     }
     val pendingNames = remember(event, trip) {
-        if (event == null || trip == null) listOf("Priya")
+        if (event == null || trip == null) emptyList()
         else trip.members.filter { it.user.id != event.userId && it.user.id !in event.deliveredTo }.map { it.user.name }
     }
 

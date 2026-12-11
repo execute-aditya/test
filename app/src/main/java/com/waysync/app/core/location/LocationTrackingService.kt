@@ -11,7 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.os.BatteryManager
+import android.location.Location
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -27,7 +27,6 @@ import com.waysync.app.MainActivity
 import com.waysync.app.R
 import com.waysync.app.core.model.GeoPoint
 import com.waysync.app.core.model.TravelMode
-import com.waysync.app.core.network.TripWebSocketClient
 import dagger.hilt.android.AndroidEntryPoint
 import java.time.Instant
 import javax.inject.Inject
@@ -36,47 +35,24 @@ import javax.inject.Inject
 class LocationTrackingService : Service() {
 
     @Inject lateinit var tripSession: TripSession
-    @Inject lateinit var webSocketClient: TripWebSocketClient
 
     private lateinit var fusedClient: FusedLocationProviderClient
-    private var lastSentPoint: GeoPoint? = null
-    private var lastSentAtMillis: Long? = null
-    private var currentConfig: SamplingConfig = SamplingConfig(4_000L, true)
-
+    private var trackingId: String? = null
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val loc = result.lastLocation ?: return
-            val point = GeoPoint(loc.latitude, loc.longitude)
-            val nowMillis = System.currentTimeMillis()
-            val speedMps = if (loc.hasSpeed()) loc.speed else 0f
-            val speedKmh = (speedMps * 3.6f).toInt().coerceAtLeast(0)
-            val bearingDeg = if (loc.hasBearing()) loc.bearing else null
-
-            tripSession.updateLocation(point, speedKmh, Instant.ofEpochMilli(nowMillis), bearingDeg)
-
-            if (SamplingPolicy.shouldSend(lastSentPoint, lastSentAtMillis, point, nowMillis)) {
-                lastSentPoint = point
-                lastSentAtMillis = nowMillis
-                webSocketClient.sendLocation(
-                    lat = loc.latitude,
-                    lng = loc.longitude,
-                    accuracy = if (loc.hasAccuracy()) loc.accuracy else null,
-                    speed = if (loc.hasSpeed()) loc.speed else null,
-                    bearing = if (loc.hasBearing()) loc.bearing else null,
-                    ts = Instant.ofEpochMilli(nowMillis).toString(),
-                )
-            }
-
-            val nextConfig = SamplingPolicy.configFor(
-                mode = tripSession.state.value.mode,
-                speedMps = speedMps,
-                batteryPercent = batteryPercent(),
-            )
-            if (nextConfig != currentConfig) {
-                currentConfig = nextConfig
-                requestLocationUpdates(nextConfig)
-            }
+            result.locations.forEach(::forward)
         }
+    }
+
+    private fun forward(location: Location) {
+        if (trackingId == null || tripSession.state.value.activeTripId != trackingId) return
+        tripSession.updateLocation(
+            GeoPoint(location.latitude, location.longitude),
+            if (location.hasSpeed()) (location.speed * 3.6f).toInt().coerceAtLeast(0) else null,
+            Instant.ofEpochMilli(location.time),
+            location.bearing.takeIf { location.hasBearing() },
+            location.accuracy.takeIf { location.hasAccuracy() },
+        )
     }
 
     override fun onCreate() {
@@ -86,17 +62,17 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP || !hasLocationPermission(this)) {
+            tripSession.stop()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         ensureChannel()
         val tripName = intent?.getStringExtra(EXTRA_TRIP_NAME).orEmpty().ifBlank { "Active trip" }
         try {
             startForegroundCompat(buildNotification(tripName))
         } catch (_: SecurityException) {
             stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (intent?.action == ACTION_STOP) {
-            stopTracking()
             return START_NOT_STICKY
         }
 
@@ -110,50 +86,37 @@ class LocationTrackingService : Service() {
             return START_NOT_STICKY
         }
 
+        trackingId = tripId
         tripSession.start(tripId, tripName, mode)
-        webSocketClient.connect(tripId)
-
-        currentConfig = SamplingPolicy.configFor(mode, speedMps = 5f, batteryPercent = batteryPercent())
-        requestLocationUpdates(currentConfig)
-        return START_STICKY
+        requestLocationUpdates(tripId)
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         fusedClient.removeLocationUpdates(locationCallback)
-        webSocketClient.disconnect()
-        tripSession.stop()
+        trackingId = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun stopTracking() {
-        fusedClient.removeLocationUpdates(locationCallback)
-        webSocketClient.disconnect()
-        tripSession.stop()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
     @SuppressLint("MissingPermission")
-    private fun requestLocationUpdates(config: SamplingConfig) {
-        val priority = if (config.highAccuracy) {
-            Priority.PRIORITY_HIGH_ACCURACY
-        } else {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        }
-        val req = LocationRequest.Builder(priority, config.intervalMillis)
-            .setMinUpdateIntervalMillis(config.intervalMillis / 2)
+    private fun requestLocationUpdates(tripId: String) {
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_000L)
+            .setMinUpdateIntervalMillis(1_000L)
+            .setWaitForAccurateLocation(false)
             .build()
-        runCatching {
-            fusedClient.removeLocationUpdates(locationCallback)
-            fusedClient.requestLocationUpdates(req, locationCallback, Looper.getMainLooper())
+        try {
+            fusedClient.lastLocation.addOnSuccessListener { location ->
+                if (location != null && trackingId == tripId && tripSession.state.value.lastPoint == null) {
+                    forward(location)
+                }
+            }
+            fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+                .addOnFailureListener { if (trackingId == tripId) stopSelf() }
+        } catch (_: SecurityException) {
+            stopSelf()
         }
-    }
-
-    private fun batteryPercent(): Int {
-        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return 100
-        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 } ?: 100
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -226,10 +189,7 @@ class LocationTrackingService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, LocationTrackingService::class.java).apply {
-                action = ACTION_STOP
-            }
-            runCatching { context.startService(intent) }
+            context.stopService(Intent(context, LocationTrackingService::class.java))
         }
     }
 }

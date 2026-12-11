@@ -89,7 +89,16 @@ internal fun TripDto.toDomain(origin: Place = Place("Panvel", GeoPoint(18.990, 7
         origin = origin,
         destination = Place(destName, GeoPoint(destLat, destLng)),
         status = tripStatus,
-        members = members.map { it.toDomain() },
+        members = members.map { member ->
+            val fix = locations.firstOrNull { it.userId == member.user.id }
+            member.toDomain().copy(
+                position = fix?.let { GeoPoint(it.lat, it.lng) },
+                updatedAt = fix?.let { runCatching { Instant.parse(it.ts) }.getOrNull() },
+                speedKmh = fix?.speed?.let { (it * 3.6).toInt() },
+            )
+        },
+        syncPoints = syncPoints.orEmpty().map { it.toDomain() },
+        routes = selectedRoutes.map { it.toDomain() },
         scheduledAt = start ?: Instant.now(),
         startedAt = start,
         endedAt = end,

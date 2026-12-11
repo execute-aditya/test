@@ -6,6 +6,9 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.tables import Group, GroupMember, Trip, TripMember, User
 from app.modules.auth.schemas import UserResponse
+from app.modules.locations.store import location_store
+from app.models.tables import Route, SyncPoint, SyncPointArrival
+from app.modules.trips.sync_schemas import SyncArrivalResponse, SyncPointResponse
 from app.modules.trips.schemas import (
     CreateTripRequest,
     JoinTripRequest,
@@ -177,7 +180,33 @@ async def get_trip(
     db: AsyncSession = Depends(get_db),
 ) -> TripResponse:
     trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
-    return await _load_trip_response(db, trip)
+    response = await _load_trip_response(db, trip)
+    rows = (await db.execute(
+        select(SyncPoint, SyncPointArrival)
+        .outerjoin(SyncPointArrival, SyncPointArrival.sync_point_id == SyncPoint.id)
+        .where(SyncPoint.trip_id == trip.id)
+        .order_by(SyncPoint.order_index)
+    )).all()
+    points: dict[str, SyncPointResponse] = {}
+    for point, arrival in rows:
+        if point.id not in points:
+            points[point.id] = SyncPointResponse.model_validate(point, from_attributes=True)
+        if arrival:
+            points[point.id].arrivals.append(
+                SyncArrivalResponse(user_id=arrival.user_id, arrived_at=arrival.arrived_at)
+            )
+    response.sync_points = list(points.values())
+    if trip.status == "ACTIVE" and any(m.user.id == current_user.id for m in response.members):
+        response.locations = await location_store.get_snapshot(trip.id)
+        route_ids = [m.selected_route_id for m in response.members if m.selected_route_id]
+        if route_ids:
+            routes = await db.scalars(select(Route).where(Route.trip_id == trip.id, Route.id.in_(route_ids)))
+            response.selected_routes = [
+                dict(id=r.id, trip_id=r.trip_id, user_id=r.user_id, mode=r.mode, provider=r.provider,
+                     name=trip.dest_name, polyline=r.polyline, distance_m=r.distance_m, duration_s=r.duration_s)
+                for r in routes
+            ]
+    return response
 
 
 @router.post("/trips/{trip_id}/start", response_model=TripResponse)
@@ -253,6 +282,9 @@ async def end_trip(
         m.sharing_state = "OFF"
 
     await db.commit()
+    await location_store.broadcast(trip.id, {
+        "v": 1, "type": "trip_ended", "trip_id": trip.id, "ended_at": trip.ended_at.isoformat(),
+    })
     await db.refresh(trip)
     return await _load_trip_response(db, trip)
 

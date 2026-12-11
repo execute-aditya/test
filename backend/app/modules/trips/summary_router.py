@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.tables import LocationSample, Route, SyncPoint, SyncPointArrival, Trip, TripMember, User
+from app.models.tables import GroupMember, LocationSample, Route, SyncPoint, SyncPointArrival, Trip, TripMember, User
 from app.modules.routing.providers import _haversine_meters
 from app.modules.routing.provider import GeoCoord
 from app.modules.trips.router import _get_trip_and_check_member, _load_trips_responses
@@ -32,6 +32,7 @@ class TripSummaryResponse(BaseModel):
     duration_seconds: int
     distance_m: int
     member_count: int
+    destination_name: str
     sync_points: list[SyncPointResponse] = []
     members: list[MemberSummaryResponse] = []
 
@@ -124,6 +125,7 @@ async def get_trip_summary(
         duration_seconds=duration_s,
         distance_m=total_dist,
         member_count=len(member_summaries),
+        destination_name=trip.dest_name,
         sync_points=[
             SyncPointResponse(
                 id=sp.id,
@@ -150,8 +152,14 @@ async def list_my_trips(
     trips = (
         await db.execute(
             select(Trip)
-            .join(TripMember, TripMember.trip_id == Trip.id)
-            .where(TripMember.user_id == current_user.id)
+            .join(GroupMember, GroupMember.group_id == Trip.group_id)
+            .where(
+                GroupMember.user_id == current_user.id,
+                (Trip.status == "ACTIVE") | Trip.id.in_(
+                    select(TripMember.trip_id).where(TripMember.user_id == current_user.id)
+                ),
+            )
+            .order_by(Trip.started_at.desc())
         )
     ).scalars().all()
     return await _load_trips_responses(db, list(trips))

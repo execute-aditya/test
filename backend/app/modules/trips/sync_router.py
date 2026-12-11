@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.modules.locations.store import location_store
 from app.models.tables import SyncPoint, SyncPointArrival, User
 from app.modules.trips.router import _get_trip_and_check_member, _require_lead_or_admin
 from app.modules.trips.sync_schemas import (
@@ -58,7 +59,12 @@ async def create_sync_point(
     db.add(sp)
     await db.commit()
     await db.refresh(sp)
-    return await _to_sync_response(db, sp)
+    response = await _to_sync_response(db, sp)
+    await location_store.broadcast(trip.id, {
+        "v": 1, "type": "sync_point_added", "trip_id": trip.id,
+        "sync_point": response.model_dump(mode="json"),
+    })
+    return response
 
 
 @router.patch("/sync-points/{sync_point_id}", response_model=SyncPointResponse)

@@ -69,6 +69,14 @@ def test_trip_lifecycle_and_two_client_websocket_broadcast():
             trip_id = created_trip.json()["id"]
             assert created_trip.json()["status"] == "PLANNED"
 
+            started = client.post(f"/v1/trips/{trip_id}/start", headers=lead_headers)
+            assert started.json()["status"] == "ACTIVE"
+            visible = client.get(f"/v1/groups/{group['id']}/trips", headers=rider_headers).json()
+            assert [(t["id"], t["status"]) for t in visible] == [(trip_id, "ACTIVE")]
+            assert client.get("/v1/me/trips", headers=rider_headers).json()[0]["id"] == trip_id
+            url = f"/v1/trips/{trip_id}"
+            fix = {"lat": 18.881, "lng": 73.237, "ts": "2026-01-02T12:00:00Z"}
+            assert client.post(f"{url}/locations", headers=rider_headers, json=fix).status_code == 403
             joined = client.post(
                 f"/v1/trips/{trip_id}/join",
                 headers=rider_headers,
@@ -84,9 +92,7 @@ def test_trip_lifecycle_and_two_client_websocket_broadcast():
             )
             assert patched.status_code == 200
 
-            started = client.post(f"/v1/trips/{trip_id}/start", headers=lead_headers)
-            assert started.status_code == 200
-            assert started.json()["status"] == "ACTIVE"
+            assert joined.json()["status"] == "ACTIVE"
 
             with client.websocket_connect(f"/v1/ws?trip_id={trip_id}&token={lead['access_token']}") as ws_lead:
                 snap_lead = ws_lead.receive_json()
@@ -124,13 +130,43 @@ def test_trip_lifecycle_and_two_client_websocket_broadcast():
                     ws_rider.send_json({"type": "ping"})
                     assert ws_rider.receive_json() == {"v": 1, "type": "pong"}
 
-            paused = client.post(f"/v1/trips/{trip_id}/pause", headers=lead_headers)
-            assert paused.status_code == 200
-            assert paused.json()["status"] == "PAUSED"
+                    assert client.post(f"{url}/locations", headers=rider_headers, json=fix).status_code == 204
+                    assert ws_lead.receive_json()["lat"] == fix["lat"]
+                    assert ws_rider.receive_json()["user_id"] == rider["user"]["id"]
+                    assert client.post(f"{url}/locations", headers=rider_headers, json=fix).status_code == 204
+                    point = client.post(f"{url}/sync-points", headers=lead_headers,
+                                        json={"name": "Tea", "lat": 18.8, "lng": 73.3})
+                    assert point.status_code == 201
+                    for ws in (ws_lead, ws_rider):
+                        msg = ws.receive_json()
+                        assert msg["type"] == "sync_point_added"
+                        assert msg["sync_point"] == point.json()
+                    detail = client.get(url, headers=rider_headers).json()
+                    assert detail["sync_points"] == [point.json()]
+                    assert len(detail["locations"]) == 2
 
-            ended = client.post(f"/v1/trips/{trip_id}/end", headers=lead_headers)
-            assert ended.status_code == 200
-            assert ended.json()["status"] == "COMPLETED"
+                    alert = client.post(f"{url}/alerts", headers=rider_headers, json=fix)
+                    assert alert.status_code == 201
+                    event_id = alert.json()["id"]
+                    assert ws_lead.receive_json()["type"] == "sos_alert"
+                    assert ws_rider.receive_json()["event_id"] == event_id
+                    assert client.get(f"{url}/alerts", headers=lead_headers).json() == [alert.json()]
+                    resolve = f"{url}/alerts/{event_id}/resolve"
+                    assert client.post(resolve, headers=lead_headers).status_code == 403
+                    assert client.post(resolve, headers=rider_headers).status_code == 200
+                    assert ws_lead.receive_json()["type"] == "sos_resolved"
+                    assert ws_rider.receive_json()["event_id"] == event_id
+                    assert client.get(f"{url}/alerts", headers=lead_headers).json()[0]["status"] == "RESOLVED"
+                    paused = client.post(f"{url}/pause", headers=lead_headers)
+                    assert paused.json()["status"] == "PAUSED"
+                    ended = client.post(f"{url}/end", headers=lead_headers)
+                    assert ended.json()["status"] == "COMPLETED"
+                    assert ws_lead.receive_json()["type"] == "trip_ended"
+                    assert ws_rider.receive_json()["type"] == "trip_ended"
+                    assert client.post(f"{url}/locations", headers=rider_headers, json=fix).status_code == 403
+                    summary = client.get(f"{url}/summary", headers=rider_headers).json()
+                    assert summary["member_count"] == 2
+                    assert summary["sync_points"] == [point.json()]
     finally:
         app.dependency_overrides.clear()
         asyncio.run(engine.dispose())

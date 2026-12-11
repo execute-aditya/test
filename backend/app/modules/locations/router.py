@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.security import decode_token
-from app.models.tables import LocationSample, SyncPoint, SyncPointArrival, TripMember, User
+from app.core.security import decode_token, get_current_user
+from app.models.tables import LocationSample, SyncPoint, SyncPointArrival, Trip, TripMember, User
 from app.modules.locations.store import location_store
 from app.modules.notifications.service import notification_service
 from app.modules.routing.provider import GeoCoord
@@ -147,6 +148,58 @@ async def _process_sync_and_separation(
             )
 
 
+class LocationFrame(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    speed: float | None = Field(default=None, allow_inf_nan=False)
+    bearing: float | None = Field(default=None, allow_inf_nan=False)
+    ts: datetime | None = None
+
+
+async def _record_location(
+    trip_id: str, user: User, frame: LocationFrame, db: AsyncSession, settings: Settings,
+) -> None:
+    member = await db.scalar(
+        select(TripMember).join(Trip, Trip.id == TripMember.trip_id).where(
+            TripMember.trip_id == trip_id, TripMember.user_id == user.id,
+            Trip.status == "ACTIVE", TripMember.sharing_state == "SHARING",
+        ).execution_options(populate_existing=True)
+    )
+    if member is None:
+        raise HTTPException(status_code=403, detail="Active sharing membership required")
+    ts = frame.ts or datetime.now(UTC)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    payload = {
+        **frame.model_dump(exclude={"ts"}), "user_id": user.id,
+        "ts": ts.astimezone(UTC).isoformat(), "state": "online",
+    }
+    # REST retries the newest socket frame. Do not rewind a pin or double-count a fix.
+    if not await location_store.set_member_location(trip_id, user.id, payload, settings):
+        return
+    await location_store.broadcast(trip_id, {
+        "v": 1, "type": "member_location", "trip_id": trip_id, **payload,
+    }, settings)
+    if location_store.should_persist_sample(trip_id, user.id):
+        db.add(LocationSample(
+            trip_id=trip_id, user_id=user.id, lat=frame.lat, lng=frame.lng, speed=frame.speed,
+        ))
+        await db.commit()
+    await _process_sync_and_separation(trip_id, user, member, frame.lat, frame.lng, db, settings)
+
+
+@router.post("/trips/{trip_id}/locations", status_code=204)
+async def post_location(
+    trip_id: str,
+    body: LocationFrame,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    await _record_location(trip_id, current_user, body, db, settings)
+
+
 @router.websocket("/ws")
 async def trip_websocket(
     websocket: WebSocket,
@@ -181,10 +234,11 @@ async def trip_websocket(
             )
         )
     ).scalar_one_or_none()
-    if user is None or member is None:
+    if user is None or member is None or member.sharing_state != "SHARING":
         await websocket.close(code=4403)
         return
 
+    await db.commit()  # Release the connection while the socket waits for frames.
     await websocket.accept()
     location_store.register(trip_id, websocket)
 
@@ -219,47 +273,15 @@ async def trip_websocket(
                 continue
 
             if msg_type == "location":
-                lat = float(frame["lat"])
-                lng = float(frame["lng"])
-                accuracy = frame.get("accuracy")
-                speed = frame.get("speed")
-                bearing = frame.get("bearing")
-                ts = frame.get("ts") or datetime.now(UTC).isoformat()
-
-                member_payload = {
-                    "user_id": user_id,
-                    "lat": lat,
-                    "lng": lng,
-                    "accuracy": accuracy,
-                    "speed": speed,
-                    "bearing": bearing,
-                    "ts": ts,
-                    "state": "online",
-                }
-                await location_store.set_member_location(trip_id, user_id, member_payload, settings)
-                await location_store.broadcast(
-                    trip_id,
-                    {
-                        "v": 1,
-                        "type": "member_location",
-                        "trip_id": trip_id,
-                        **member_payload,
-                    },
-                    settings,
-                )
-
-                if location_store.should_persist_sample(trip_id, user_id):
-                    sample = LocationSample(
-                        trip_id=trip_id,
-                        user_id=user_id,
-                        lat=lat,
-                        lng=lng,
-                        speed=float(speed) if speed is not None else None,
-                    )
-                    db.add(sample)
+                try:
+                    await _record_location(trip_id, user, LocationFrame.model_validate(frame), db, settings)
+                except ValidationError:
+                    await websocket.send_json({"type": "error", "detail": "Invalid location"})
+                except HTTPException:
+                    await websocket.close(code=4403)
+                    return
+                finally:
                     await db.commit()
-
-                await _process_sync_and_separation(trip_id, user, member, lat, lng, db, settings)
     except WebSocketDisconnect:
         pass
     finally:

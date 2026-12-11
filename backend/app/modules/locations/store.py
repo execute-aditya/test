@@ -1,5 +1,6 @@
 import asyncio
 import time
+from datetime import datetime
 from collections import defaultdict
 from typing import Any
 from fastapi import WebSocket
@@ -32,10 +33,15 @@ class LiveLocationStore:
         user_id: str,
         payload: dict[str, Any],
         settings: Settings | None = None,
-    ) -> None:
+    ) -> bool:
         expires_at = time.monotonic() + LOCATION_TTL_SECONDS
         async with self._lock:
+            previous = self._memory_members[trip_id].get(user_id)
+            if previous and previous[0] > time.monotonic():
+                if datetime.fromisoformat(previous[1]["ts"]) >= datetime.fromisoformat(payload["ts"]):
+                    return False
             self._memory_members[trip_id][user_id] = (expires_at, payload)
+            return True
 
     async def get_snapshot(
         self,

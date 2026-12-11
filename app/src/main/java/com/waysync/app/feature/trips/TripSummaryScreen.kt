@@ -26,21 +26,26 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.waysync.app.core.designsystem.*
-import com.waysync.app.core.model.Trip
-import java.time.Duration
+import com.waysync.app.core.model.TravelMode
+import java.time.Instant
 
 @Composable
 fun TripSummaryScreen(
-    trip: Trip?,
+    state: SummaryState,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     onDone: () -> Unit,
 ) {
-    if (trip == null) {
+    if (state !is SummaryState.Ready) {
         Surface(color = WaySyncColors.Background) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
                 WaySyncTopBar("Trip summary", onBack = onBack)
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Trip not found", style = MaterialTheme.typography.bodyMedium, color = WaySyncColors.SecondaryText)
+                    if (state == SummaryState.Loading) CircularProgressIndicator()
+                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Could not load trip summary.", color = WaySyncColors.SecondaryText)
+                        TextButton(onClick = onRetry) { Text("Retry") }
+                    }
                 }
             }
         }
@@ -48,10 +53,12 @@ fun TripSummaryScreen(
     }
 
     val context = LocalContext.current
-    val start = trip.startedAt ?: trip.scheduledAt
-    val end = trip.endedAt ?: start.plusSeconds(7560)
-    val durationMins = Duration.between(start, end).toMinutes().toInt().coerceAtLeast(1)
-    val totalKm = formatDistanceKm(trip.distanceMeters ?: trip.selectedRoutes.firstOrNull()?.distanceMeters ?: 74000)
+    val trip = state.data
+    val start = trip.startedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    val end = trip.endedAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    val duration = if (trip.durationSeconds < 60) "${trip.durationSeconds} s"
+        else formatDurationMinutes(trip.durationSeconds / 60)
+    val totalKm = summaryDistance(trip.distanceM)
 
     Surface(color = WaySyncColors.Background) {
         Column(
@@ -70,14 +77,14 @@ fun TripSummaryScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 SummaryRouteCard(
-                    originName = trip.origin.name,
-                    destinationName = trip.destination.name,
+                    originName = state.local?.origin?.name ?: "Start",
+                    destinationName = trip.destinationName.ifBlank { state.local?.destination?.name ?: trip.name },
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(trip.name, style = MaterialTheme.typography.headlineSmall, color = WaySyncColors.Text)
                     Text(
-                        text = "${start.formatShortDate()}, ${start.formatTime()} to ${end.formatTime()}",
+                        text = if (start != null && end != null) "${start.formatShortDate()}, ${start.formatTime()} to ${end.formatTime()}" else trip.status,
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = WaySyncColors.SecondaryText,
                     )
@@ -89,14 +96,14 @@ fun TripSummaryScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SummaryStatTile("Distance", totalKm, Modifier.weight(1f))
-                        SummaryStatTile("Duration", formatDurationMinutes(durationMins), Modifier.weight(1f))
+                        SummaryStatTile("Duration", duration, Modifier.weight(1f))
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        SummaryStatTile("Members", "${trip.members.size}", Modifier.weight(1f))
-                        SummaryStatTile("Sync points", "${trip.syncPoints.size.coerceAtLeast(1)}", Modifier.weight(1f))
+                        SummaryStatTile("Members", "${trip.memberCount}", Modifier.weight(1f))
+                        SummaryStatTile("Sync points", "${trip.syncPoints.size}", Modifier.weight(1f))
                     }
                 }
 
@@ -109,11 +116,8 @@ fun TripSummaryScreen(
                     ) {
                         Column {
                             trip.members.forEachIndexed { idx, member ->
-                                val memberRoute = trip.routes.firstOrNull {
-                                    it.userId == member.user.id && it.id == member.selectedRouteId
-                                } ?: trip.routes.firstOrNull { it.userId == member.user.id }
-                                val memberKm = formatDistanceKm(memberRoute?.distanceMeters ?: trip.distanceMeters ?: 74000)
-                                val arrival = start.plusSeconds((memberRoute?.durationSeconds ?: durationMins * 60).toLong()).formatTime()
+                                val mode = TravelMode.entries.find { it.name == member.travelMode }
+                                val memberKm = summaryDistance(member.distanceM)
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -124,8 +128,8 @@ fun TripSummaryScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         InitialsAvatar(
-                                            initials = member.user.initials,
-                                            background = member.user.avatarTone.color,
+                                            initials = member.name,
+                                            background = mode?.color ?: WaySyncColors.Primary,
                                             size = 40.dp,
                                         )
                                         Column {
@@ -133,14 +137,14 @@ fun TripSummaryScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(member.user.name, style = MaterialTheme.typography.titleMedium, color = WaySyncColors.Text)
-                                                Icon(member.mode.icon, null, Modifier.size(16.dp), tint = member.mode.color)
+                                                Text(member.name, style = MaterialTheme.typography.titleMedium, color = WaySyncColors.Text)
+                                                if (mode != null) Icon(mode.icon, null, Modifier.size(16.dp), tint = mode.color)
                                             }
                                             Text(memberKm, style = MaterialTheme.typography.labelMedium, color = WaySyncColors.SecondaryText)
                                         }
                                     }
                                     Text(
-                                        text = arrival,
+                                        text = "${member.arrivedCount} stops",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                                         color = WaySyncColors.SecondaryText,
                                     )
@@ -150,6 +154,12 @@ fun TripSummaryScreen(
                                 }
                             }
                         }
+                    }
+                }
+                if (trip.syncPoints.isNotEmpty()) {
+                    Text("Sync points", style = MaterialTheme.typography.titleMedium)
+                    trip.syncPoints.forEach { point ->
+                        Text("${point.name} · ${point.arrivals.size} arrived", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -168,7 +178,7 @@ fun TripSummaryScreen(
                             type = "text/plain"
                             putExtra(
                                 Intent.EXTRA_TEXT,
-                                "${trip.name} completed on WaySync: $totalKm in ${formatDurationMinutes(durationMins)} with ${trip.members.size} members.",
+                                "${trip.name} completed on WaySync: $totalKm in ${duration} with ${trip.memberCount} members.",
                             )
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share trip summary"))
@@ -179,6 +189,9 @@ fun TripSummaryScreen(
         }
     }
 }
+
+private fun summaryDistance(meters: Int) = if (meters < 1000) "$meters m"
+    else String.format(java.util.Locale.getDefault(), "%.1f km", meters / 1000.0)
 
 @Composable
 private fun SummaryStatTile(label: String, value: String, modifier: Modifier = Modifier) {

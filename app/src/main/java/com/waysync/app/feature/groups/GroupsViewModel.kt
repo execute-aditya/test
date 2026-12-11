@@ -176,10 +176,15 @@ class GroupsViewModel @Inject constructor(
 
     private var refreshJob: Job? = null
 
-    fun refreshGroups() {
+    fun refreshGroups(groupId: String? = null) {
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
-            groupRepo.refreshGroups()
+            launch { groupRepo.refreshGroups() }
+            launch {
+                runCatching {
+                    if (groupId == null) tripRepo.refreshMyTrips() else tripRepo.refreshGroupTrips(groupId)
+                }
+            }
         }
     }
 

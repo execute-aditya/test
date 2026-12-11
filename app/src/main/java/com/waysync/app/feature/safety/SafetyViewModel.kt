@@ -14,6 +14,7 @@ import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -25,6 +26,7 @@ class SafetyViewModel @Inject constructor(
     private val navigationEngine: TurnByTurnNavigationEngine,
 ) : ViewModel() {
 
+    val error = MutableStateFlow<String?>(null)
     val sosEvents: StateFlow<List<SosEvent>> = safetyRepo.sosEvents
     val trips: StateFlow<List<Trip>> = tripRepo.trips
     val currentUserId: String get() = auth.currentUser.value?.id ?: "aditya"
@@ -32,14 +34,18 @@ class SafetyViewModel @Inject constructor(
 
     fun sendSos(tripId: String, onSent: (String) -> Unit) {
         viewModelScope.launch {
+            error.value = null
             runCatching { safetyRepo.sendSos(tripId) }
+                .onFailure { error.value = "SOS could not be confirmed. Check your connection and try again." }
                 .onSuccess { onSent(it.id) }
         }
     }
 
     fun resolveSos(eventId: String, onResolved: () -> Unit) {
         viewModelScope.launch {
+            error.value = null
             runCatching { safetyRepo.resolveSos(eventId) }
+                .onFailure { error.value = "Could not resolve SOS. Please retry." }
                 .onSuccess { onResolved() }
         }
     }

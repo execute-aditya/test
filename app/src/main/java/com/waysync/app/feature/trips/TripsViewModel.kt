@@ -6,6 +6,7 @@ import com.waysync.app.core.data.AuthRepository
 import com.waysync.app.core.data.GroupRepository
 import com.waysync.app.core.data.TripRepository
 import com.waysync.app.core.model.*
+import com.waysync.app.core.network.TripSummaryDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
@@ -16,6 +17,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+sealed interface SummaryState {
+    data object Loading : SummaryState
+    data object Failed : SummaryState
+    data class Ready(val data: TripSummaryDto, val local: Trip?) : SummaryState
+}
 
 data class NewTripUiState(
     val groupId: String = "",
@@ -36,6 +43,18 @@ class TripsViewModel @Inject constructor(
     private val groupRepo: GroupRepository,
     private val tripRepo: TripRepository,
 ) : ViewModel() {
+
+    private val summaryState = MutableStateFlow<SummaryState>(SummaryState.Loading)
+    val summary = summaryState.asStateFlow()
+
+    fun loadSummary(tripId: String) {
+        summaryState.value = SummaryState.Loading
+        viewModelScope.launch {
+            val data = runCatching { tripRepo.fetchTripSummary(tripId) }.getOrNull()
+            summaryState.value = if (data == null || data.tripId != tripId) SummaryState.Failed
+            else SummaryState.Ready(data, trips.value.find { it.id == tripId })
+        }
+    }
 
     private val draft = MutableStateFlow(NewTripUiState())
     val newTripState = draft.asStateFlow()

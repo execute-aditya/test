@@ -9,7 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
-import com.waysync.app.core.location.LocationTrackingService
+import com.waysync.app.BuildConfig
 import com.waysync.app.core.model.TravelMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +74,7 @@ fun LiveMapScreen(
     onStopNavigation: () -> Unit = {},
     onToggleNavMute: () -> Unit = {},
     onToggleSimulation: (Trip) -> Unit = {},
+    onLocationGranted: () -> Unit = {},
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -114,8 +115,7 @@ fun LiveMapScreen(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         hasLocationPermission = granted
         if (granted && trip.status == TripStatus.ACTIVE) {
-            val mode = trip.members.firstOrNull { it.user.id == uiState.currentUserId }?.mode ?: TravelMode.MOTORCYCLE
-            runCatching { LocationTrackingService.start(context, trip.id, trip.name, mode) }
+            onLocationGranted()
         }
     }
 
@@ -174,7 +174,6 @@ fun LiveMapScreen(
                 ActiveManeuverBanner(
                     navState = navState,
                     onToggleMute = onToggleNavMute,
-                    onToggleSimulation = { onToggleSimulation(trip) },
                 )
             } else {
             Surface(
@@ -230,13 +229,6 @@ fun LiveMapScreen(
                                 onClick = {
                                     showMenu = false
                                     onOpenRouteOptions(trip.id)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (navState.isSimulating) "Stop simulation" else "Simulate route") },
-                                onClick = {
-                                    showMenu = false
-                                    onToggleSimulation(trip)
                                 },
                             )
                             DropdownMenuItem(
@@ -394,6 +386,15 @@ fun LiveMapScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (BuildConfig.DEBUG && uiState.joined && trip.status == TripStatus.ACTIVE) {
+            FilledTonalButton(
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = WaySyncLayout.PageMargin),
+                onClick = { onToggleSimulation(trip) },
+            ) {
+                Text(if (navState.isSimulating) "Stop simulation" else "Simulate Movement")
             }
         }
 
@@ -595,7 +596,6 @@ fun LiveMapScreen(
 private fun ActiveManeuverBanner(
     navState: NavigationUiState,
     onToggleMute: () -> Unit,
-    onToggleSimulation: () -> Unit,
 ) {
     val step = navState.currentStep
     val nextStep = navState.nextStep
@@ -659,7 +659,7 @@ private fun ActiveManeuverBanner(
         }
         if (nextStep != null) {
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleSimulation),
+                modifier = Modifier.fillMaxWidth(),
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
                 color = Color(0xFF0A5E66),
                 shadowElevation = 3.dp,

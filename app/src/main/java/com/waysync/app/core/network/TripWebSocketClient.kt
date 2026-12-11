@@ -3,6 +3,7 @@ package com.waysync.app.core.network
 import com.waysync.app.BuildConfig
 import com.waysync.app.core.model.GeoPoint
 import com.waysync.app.core.model.Presence
+import java.util.concurrent.TimeUnit
 import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
@@ -35,7 +36,7 @@ import okhttp3.WebSocketListener
 
 @Serializable
 data class OutgoingLocationFrame(
-    val type: String = "location",
+    val type: String,
     val lat: Double,
     val lng: Double,
     val accuracy: Float? = null,
@@ -53,6 +54,8 @@ data class LiveMemberUpdate(
 )
 
 sealed interface TripWsEvent {
+    data class SyncPointAdded(val tripId: String, val point: SyncPointDto) : TripWsEvent
+    data class Ended(val tripId: String) : TripWsEvent
     data class Snapshot(val tripId: String, val members: List<LiveMemberUpdate>) : TripWsEvent
     data class MemberLocation(val tripId: String, val update: LiveMemberUpdate) : TripWsEvent
     data class MemberState(val tripId: String, val userId: String, val state: String) : TripWsEvent
@@ -87,6 +90,7 @@ class TripWebSocketClient @Inject constructor(
     private val tokenStorage: TokenStorage,
     private val json: Json,
 ) {
+    private val socketClient = client.newBuilder().pingInterval(25, TimeUnit.SECONDS).build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _events = MutableSharedFlow<TripWsEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<TripWsEvent> = _events.asSharedFlow()
@@ -100,13 +104,16 @@ class TripWebSocketClient @Inject constructor(
     private var reconnectJob: Job? = null
     private var backoffMillis = 1_000L
 
+    @Synchronized
     fun connect(tripId: String) {
-        if (activeTripId == tripId && socket != null) return
+        if (activeTripId == tripId && (socket != null || reconnectJob?.isActive == true)) return
+        disconnect()
         activeTripId = tripId
         backoffMillis = 1_000L
         openSocket(tripId)
     }
 
+    @Synchronized
     fun disconnect() {
         activeTripId = null
         pendingLocation = null
@@ -117,22 +124,9 @@ class TripWebSocketClient @Inject constructor(
         _connected.value = false
     }
 
-    fun sendLocation(
-        lat: Double,
-        lng: Double,
-        accuracy: Float?,
-        speed: Float?,
-        bearing: Float?,
-        ts: String,
-    ) {
-        val frame = OutgoingLocationFrame(
-            lat = lat,
-            lng = lng,
-            accuracy = accuracy,
-            speed = speed,
-            bearing = bearing,
-            ts = ts,
-        )
+    @Synchronized
+    fun sendLocation(tripId: String, frame: OutgoingLocationFrame) {
+        if (tripId != activeTripId) return
         val ws = socket
         if (ws != null && _connected.value) {
             val sent = ws.send(json.encodeToString(OutgoingLocationFrame.serializer(), frame))
@@ -151,61 +145,73 @@ class TripWebSocketClient @Inject constructor(
         val request = Request.Builder().url(wsUrl).build()
 
         socket?.cancel()
-        socket = client.newWebSocket(
+        socket = socketClient.newWebSocket(
             request,
             object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
+                override fun onOpen(webSocket: WebSocket, response: Response) = synchronized(this@TripWebSocketClient) {
+                    if (socket !== webSocket) return@synchronized
                     _connected.value = true
                     backoffMillis = 1_000L
                     pendingLocation?.let { latest ->
                         pendingLocation = null
                         webSocket.send(json.encodeToString(OutgoingLocationFrame.serializer(), latest))
                     }
+                    Unit
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    parseEvent(text)?.let { _events.tryEmit(it) }
+                    if (socket === webSocket) parseEvent(text)?.let { _events.tryEmit(it) }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    _connected.value = false
-                    socket = null
-                    scheduleReconnect()
+                    lostConnection(webSocket)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    _connected.value = false
-                    socket = null
-                    scheduleReconnect()
+                    lostConnection(webSocket)
                 }
             },
         )
     }
 
-    private fun scheduleReconnect() {
+    @Synchronized
+    private fun lostConnection(closed: WebSocket) {
+        if (socket !== closed) return
+        _connected.value = false
+        socket = null
         val tripId = activeTripId ?: return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             delay(backoffMillis)
-            backoffMillis = (backoffMillis * 2).coerceAtMost(30_000L)
-            if (activeTripId == tripId) {
-                openSocket(tripId)
+            synchronized(this@TripWebSocketClient) {
+                if (activeTripId == tripId && socket == null) {
+                    backoffMillis = (backoffMillis * 2).coerceAtMost(15_000L)
+                    openSocket(tripId)
+                }
             }
         }
     }
 
-    private fun parseEvent(text: String): TripWsEvent? = runCatching {
+    internal fun parseEvent(text: String): TripWsEvent? = runCatching {
         val obj = json.parseToJsonElement(text).jsonObject
         val type = obj["type"]?.jsonPrimitive?.content ?: return null
         val tripId = obj["trip_id"]?.jsonPrimitive?.content.orEmpty()
         when (type) {
-            "snapshot" -> {
+            "trip_ended" -> TripWsEvent.Ended(tripId)
+            "sync_point_added" -> TripWsEvent.SyncPointAdded(
+                tripId, json.decodeFromJsonElement(SyncPointDto.serializer(), obj.getValue("sync_point")),
+            )
+            "room_state", "snapshot" -> {
                 val members = obj["members"]?.jsonArray?.mapNotNull { el ->
                     parseMember(el.jsonObject)
                 }.orEmpty()
                 TripWsEvent.Snapshot(tripId, members)
             }
-            "member_location" -> {
+            "location_update", "member_location" -> {
                 val update = parseMember(obj) ?: return null
                 TripWsEvent.MemberLocation(tripId, update)
             }
@@ -229,8 +235,12 @@ class TripWebSocketClient @Inject constructor(
                 }?.toSet().orEmpty()
                 TripWsEvent.SyncPointUpdate(tripId, spId, status, arrived)
             }
-            "alert" -> {
-                val kind = obj["alert_kind"]?.jsonPrimitive?.content ?: return null
+            "sos_alert", "sos_resolved", "alert" -> {
+                val kind = when (type) {
+                    "sos_alert" -> "sos"
+                    "sos_resolved" -> "sos_resolved"
+                    else -> obj["alert_kind"]?.jsonPrimitive?.content ?: return null
+                }
                 val userId = obj["user_id"]?.jsonPrimitive?.content.orEmpty()
                 TripWsEvent.Alert(
                     tripId = tripId,

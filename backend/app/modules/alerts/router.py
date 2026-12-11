@@ -19,6 +19,21 @@ from app.modules.trips.router import _get_trip_and_check_member
 router = APIRouter(tags=["alerts"])
 
 
+@router.get("/trips/{trip_id}/alerts", response_model=list[SosEventResponse])
+async def list_alerts(
+    trip_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[SosEventResponse]:
+    await _get_trip_and_check_member(db, trip_id, current_user.id)
+    rows = await db.scalars(
+        select(EmergencyEvent).where(EmergencyEvent.trip_id == trip_id)
+        .order_by(EmergencyEvent.created_at.desc())
+    )
+    return [SosEventResponse.model_validate(event) for event in rows]
+
+
+@router.post("/trips/{trip_id}/alerts", response_model=SosEventResponse, status_code=201)
 @router.post("/trips/{trip_id}/sos", response_model=SosEventResponse, status_code=status.HTTP_201_CREATED)
 async def trigger_sos(
     trip_id: str,
@@ -43,7 +58,7 @@ async def trigger_sos(
         trip.id,
         {
             "v": 1,
-            "type": "alert",
+            "type": "sos_alert",
             "alert_kind": "sos",
             "trip_id": trip.id,
             "event_id": event.id,
@@ -74,15 +89,17 @@ async def trigger_sos(
     return SosEventResponse.model_validate(event)
 
 
+@router.post("/trips/{trip_id}/alerts/{event_id}/resolve", response_model=SosEventResponse)
 @router.post("/sos/{event_id}/resolve", response_model=SosEventResponse)
 async def resolve_sos(
     event_id: str,
+    trip_id: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> SosEventResponse:
     event = (await db.execute(select(EmergencyEvent).where(EmergencyEvent.id == event_id))).scalar_one_or_none()
-    if event is None:
+    if event is None or (trip_id is not None and event.trip_id != trip_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOS event not found")
     if event.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only sender can resolve SOS")
@@ -96,7 +113,7 @@ async def resolve_sos(
         event.trip_id,
         {
             "v": 1,
-            "type": "alert",
+            "type": "sos_resolved",
             "alert_kind": "sos_resolved",
             "trip_id": event.trip_id,
             "event_id": event.id,

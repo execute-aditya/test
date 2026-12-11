@@ -1,6 +1,7 @@
 from datetime import datetime
 from pydantic import BaseModel, Field
 from app.modules.auth.schemas import UserResponse
+from app.modules.trips.sync_schemas import SyncPointResponse
 
 
 class CreateTripRequest(BaseModel):
@@ -42,3 +43,6 @@ class TripResponse(BaseModel):
     started_at: datetime | None = None
     ended_at: datetime | None = None
     members: list[TripMemberResponse] = []
+    sync_points: list[SyncPointResponse] | None = None
+    locations: list[dict] = []
+    selected_routes: list[dict] = []

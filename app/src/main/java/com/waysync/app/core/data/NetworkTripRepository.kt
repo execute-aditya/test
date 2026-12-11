@@ -251,49 +251,29 @@ class NetworkTripRepository(
             TripStatus.PLANNED -> error("Cannot reset a trip")
         }
         upsertTrip(updated)
-        syncTrackingService(updated)
+        if (updated.status != TripStatus.ACTIVE) stopLiveTrip()
     }
 
     override suspend fun leaveTrip(tripId: String) {
         tripList.value = tripList.value.filterNot { it.id == tripId }
-        context?.let { LocationTrackingService.stop(it) }
+        stopLiveTrip()
     }
 
     override suspend fun addSyncPoint(tripId: String, place: Place, meetAt: Instant): SyncPoint {
-        val tempId = "optimistic-sp-${UUID.randomUUID()}"
-        val optimistic = SyncPoint(
-            id = tempId,
-            tripId = tripId,
-            place = place,
-            meetAt = meetAt,
-            orderIndex = 0,
-            status = SyncStatus.ACTIVE,
-            arrivals = emptyMap(),
-        )
-        tripList.value = tripList.value.map { t ->
-            if (t.id != tripId) t else t.copy(syncPoints = t.syncPoints + optimistic)
-        }
-        return try {
-            val created = api.createSyncPoint(
-                tripId = tripId,
-                body = CreateSyncPointRequestDto(
-                    name = place.name.trim(),
-                    lat = place.location.latitude,
-                    lng = place.location.longitude,
-                ),
-            ).toDomain(meetAt)
-            tripList.value = tripList.value.map { t ->
-                if (t.id != tripId) t else t.copy(
-                    syncPoints = t.syncPoints.map { if (it.id == tempId) created else it },
-                )
-            }
-            created
-        } catch (t: Throwable) {
-            tripList.value = tripList.value.map { t ->
-                if (t.id != tripId) t else t.copy(syncPoints = t.syncPoints.filterNot { it.id == tempId })
-            }
-            throw t
-        }
+        val created = api.createSyncPoint(
+            tripId,
+            CreateSyncPointRequestDto(place.name.trim(), place.location.latitude, place.location.longitude),
+        ).toDomain(meetAt)
+        mergePoint(created)
+        return created
+    }
+
+    private fun mergePoint(point: SyncPoint) {
+        tripList.update { trips -> trips.map { trip ->
+            if (trip.id != point.tripId) trip else trip.copy(
+                syncPoints = (trip.syncPoints.filterNot { it.id == point.id } + point).sortedBy { it.orderIndex },
+            )
+        } }
     }
 
     override suspend fun markArrived(tripId: String, syncPointId: String, userId: String) {
@@ -310,91 +290,117 @@ class NetworkTripRepository(
         }
     }
 
-    suspend fun refreshMyTrips() {
+    override suspend fun refreshMyTrips() {
         if (tokenStorage.accessToken() == null) return
+        val userId = userFlow?.value?.id
         runCatching {
             val dtos = api.listMyTrips()
+            if (userId != userFlow?.value?.id) return
             localCache.saveTrips(dtos)
-            val remote = dtos.map { it.toDomain() }
-            val existingById = tripList.value.associateBy { it.id }
-            tripList.value = remote.map { updated ->
-                val existing = existingById[updated.id]
-                if (existing != null) {
-                    updated.copy(
-                        routes = existing.routes,
-                        syncPoints = existing.syncPoints,
-                    )
-                } else {
-                    updated
-                }
-            }
+            mergeTrips(dtos)
         }
     }
 
-    suspend fun fetchTripSummary(tripId: String): TripSummaryDto? {
-        if (tokenStorage.accessToken() == null) return null
-        return runCatching { api.getTripSummary(tripId) }.getOrNull()
+    override suspend fun refreshGroupTrips(groupId: String) {
+        val userId = userFlow?.value?.id
+        val dtos = api.listGroupTrips(groupId)
+        if (userId == userFlow?.value?.id) mergeTrips(dtos)
     }
 
-    private fun syncTrackingService(trip: Trip) {
-        val ctx = context ?: return
-        if (trip.status == TripStatus.ACTIVE) {
-            val mode = trip.members.firstOrNull()?.mode ?: TravelMode.MOTORCYCLE
-            runCatching { LocationTrackingService.start(ctx, trip.id, trip.name, mode) }
-        } else {
-            LocationTrackingService.stop(ctx)
+    override suspend fun refreshTrip(tripId: String) {
+        val userId = userFlow?.value?.id
+        val dto = api.getTrip(tripId)
+        if (userId == userFlow?.value?.id) mergeTrips(listOf(dto))
+    }
+
+    override suspend fun fetchTripSummary(tripId: String) = api.getTripSummary(tripId)
+
+    override fun startLiveTrip(trip: Trip, mode: TravelMode) {
+        wsClient.connect(trip.id)
+        context?.let { runCatching { LocationTrackingService.start(it, trip.id, trip.name, mode) } }
+    }
+
+    override fun stopLiveTrip() {
+        wsClient.disconnect()
+        context?.let { LocationTrackingService.stop(it) }
+    }
+
+    override fun sendLocation(tripId: String, userId: String, frame: OutgoingLocationFrame) {
+        val update = LiveMemberUpdate(
+            userId, GeoPoint(frame.lat, frame.lng), frame.speed?.let { (it * 3.6).toInt() }, Instant.parse(frame.ts),
+        )
+        applyWsEvent(TripWsEvent.MemberLocation(tripId, update))
+        wsClient.sendLocation(tripId, frame)
+    }
+
+    override suspend fun postLocation(tripId: String, frame: OutgoingLocationFrame) =
+        api.postLocation(tripId, frame)
+
+    private fun mergeTrips(dtos: List<TripDto>) {
+        val remote = dtos.associate { it.id to it.toDomain() }
+        val detailed = dtos.filter { it.syncPoints != null }.map { it.id }.toSet()
+        tripList.update { old ->
+            val byId = old.associateBy { it.id }
+            remote.values.map { mergeTrip(byId[it.id], it, it.id in detailed) } + old.filterNot { it.id in remote }
         }
     }
 
     private fun upsertTrip(updated: Trip) {
-        val existing = tripList.value.firstOrNull { it.id == updated.id }
-        val merged = if (existing != null) {
-            updated.copy(
-                routes = existing.routes,
-                syncPoints = existing.syncPoints,
-            )
-        } else updated
-        tripList.value = if (existing != null) {
-            tripList.value.map { if (it.id == merged.id) merged else it }
-        } else {
-            tripList.value + merged
+        tripList.update { trips ->
+            val old = trips.firstOrNull { it.id == updated.id }
+            if (old == null) trips + updated else trips.map {
+                if (it.id == updated.id) mergeTrip(it, updated, false) else it
+            }
         }
     }
 
-    private fun applyWsEvent(event: TripWsEvent) {
+    private fun mergeTrip(old: Trip?, fresh: Trip, detailed: Boolean): Trip {
+        if (old == null) return fresh
+        if (old.status == TripStatus.COMPLETED && fresh.status != TripStatus.COMPLETED) return old
+        val points = if (!detailed) old.syncPoints else fresh.syncPoints.map { point ->
+            val prior = old.syncPoints.find { it.id == point.id } ?: return@map point
+            point.copy(meetAt = prior.meetAt, arrivals = prior.arrivals + point.arrivals)
+        }
+        val members = fresh.members.map { member ->
+            val prior = old.members.find { it.user.id == member.user.id } ?: return@map member
+            if (member.updatedAt != null && (prior.updatedAt == null || member.updatedAt > prior.updatedAt)) member
+            else member.copy(position = prior.position, speedKmh = prior.speedKmh, updatedAt = prior.updatedAt)
+        }
+        return fresh.copy(
+            origin = old.origin, scheduledAt = old.scheduledAt, members = members, syncPoints = points,
+            routes = (old.routes + fresh.routes).distinctBy { it.id },
+        )
+    }
+
+    private fun applyLocations(tripId: String, updates: List<LiveMemberUpdate>) {
+        val byUser = updates.associateBy { it.userId }
+        tripList.update { trips -> trips.map { trip ->
+            if (trip.id != tripId || trip.status != TripStatus.ACTIVE) trip
+            else trip.copy(members = trip.members.map member@{ member ->
+                val fix = byUser[member.user.id] ?: return@member member
+                if (fix.updatedAt != null && member.updatedAt?.isAfter(fix.updatedAt) == true) return@member member
+                member.copy(
+                    position = fix.position ?: member.position, speedKmh = fix.speedKmh ?: member.speedKmh,
+                    updatedAt = fix.updatedAt ?: member.updatedAt,
+                    sharing = if (fix.state == "online") SharingState.SHARING else SharingState.OFF,
+                )
+            })
+        } }
+    }
+
+    internal fun applyWsEvent(event: TripWsEvent) {
         when (event) {
-            is TripWsEvent.Snapshot -> {
-                val byUser = event.members.associateBy { it.userId }
-                tripList.value = tripList.value.map { trip ->
-                    if (trip.id != event.tripId) trip
-                    else trip.copy(members = trip.members.map { member ->
-                        val update = byUser[member.user.id] ?: return@map member
-                        member.copy(
-                            position = update.position ?: member.position,
-                            speedKmh = update.speedKmh ?: member.speedKmh,
-                            updatedAt = update.updatedAt ?: member.updatedAt,
-                            sharing = if (update.state == "online") SharingState.SHARING else SharingState.OFF,
-                        )
-                    })
-                }
-            }
-            is TripWsEvent.MemberLocation -> {
-                val update = event.update
-                tripList.value = tripList.value.map { trip ->
-                    if (trip.id != event.tripId) trip
-                    else trip.copy(members = trip.members.map { member ->
-                        if (member.user.id != update.userId) member
-                        else member.copy(
-                            position = update.position ?: member.position,
-                            speedKmh = update.speedKmh ?: member.speedKmh,
-                            updatedAt = update.updatedAt ?: member.updatedAt,
-                            sharing = SharingState.SHARING,
-                        )
-                    })
-                }
-            }
+            is TripWsEvent.SyncPointAdded -> mergePoint(event.point.toDomain())
+            is TripWsEvent.Ended -> tripList.update { trips -> trips.map { trip ->
+                if (trip.id != event.tripId) trip else trip.copy(
+                    status = TripStatus.COMPLETED,
+                    members = trip.members.map { it.copy(sharing = SharingState.OFF) },
+                )
+            } }
+            is TripWsEvent.Snapshot -> applyLocations(event.tripId, event.members)
+            is TripWsEvent.MemberLocation -> applyLocations(event.tripId, listOf(event.update))
             is TripWsEvent.MemberState -> {
-                tripList.value = tripList.value.map { trip ->
+                tripList.update { trips -> trips.map { trip ->
                     if (trip.id != event.tripId) trip
                     else trip.copy(members = trip.members.map { member ->
                         if (member.user.id != event.userId) member
@@ -402,11 +408,11 @@ class NetworkTripRepository(
                             sharing = if (event.state == "online") SharingState.SHARING else SharingState.OFF,
                         )
                     })
-                }
+                } }
             }
             is TripWsEvent.EtaUpdate -> {
                 val etaInstant = Instant.now().plusSeconds(event.durationSeconds.toLong())
-                tripList.value = tripList.value.map { trip ->
+                tripList.update { trips -> trips.map { trip ->
                     if (trip.id != event.tripId) trip
                     else trip.copy(syncPoints = trip.syncPoints.map { sp ->
                         if (sp.id != event.syncPointId) sp
@@ -416,13 +422,13 @@ class NetworkTripRepository(
                             sp.copy(arrivals = sp.arrivals + (event.userId to updated))
                         }
                     })
-                }
+                } }
             }
             is TripWsEvent.SyncPointUpdate -> {
                 val nextStatus = runCatching { SyncStatus.valueOf(event.status.uppercase()) }
                     .getOrDefault(SyncStatus.ACTIVE)
                 val now = Instant.now()
-                tripList.value = tripList.value.map { trip ->
+                tripList.update { trips -> trips.map { trip ->
                     if (trip.id != event.tripId) trip
                     else trip.copy(syncPoints = trip.syncPoints.map { sp ->
                         if (sp.id != event.syncPointId) sp
@@ -434,7 +440,7 @@ class NetworkTripRepository(
                             },
                         )
                     })
-                }
+                } }
             }
             is TripWsEvent.Alert -> Unit
         }

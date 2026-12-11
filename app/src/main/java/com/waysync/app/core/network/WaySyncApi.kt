@@ -158,6 +158,18 @@ data class TripDto(
     @SerialName("started_at") val startedAt: String? = null,
     @SerialName("ended_at") val endedAt: String? = null,
     val members: List<TripMemberDto> = emptyList(),
+    @SerialName("sync_points") val syncPoints: List<SyncPointDto>? = null,
+    val locations: List<LocationDto> = emptyList(),
+    @SerialName("selected_routes") val selectedRoutes: List<RouteOptionDto> = emptyList(),
+)
+
+@Serializable
+data class LocationDto(
+    @SerialName("user_id") val userId: String,
+    val lat: Double,
+    val lng: Double,
+    val speed: Double? = null,
+    val ts: String,
 )
 
 @Serializable
@@ -276,6 +288,7 @@ data class TripSummaryDto(
     @SerialName("member_count") val memberCount: Int = 0,
     @SerialName("sync_points") val syncPoints: List<SyncPointDto> = emptyList(),
     val members: List<MemberSummaryDto> = emptyList(),
+    @SerialName("destination_name") val destinationName: String = "",
 )
 
 interface AuthApi {
@@ -339,6 +352,12 @@ interface WaySyncApi {
         @Body body: CreateTripRequestDto,
     ): TripDto
 
+    @GET("groups/{id}/trips")
+    suspend fun listGroupTrips(@Path("id") groupId: String): List<TripDto>
+
+    @POST("trips/{id}/locations")
+    suspend fun postLocation(@Path("id") tripId: String, @Body frame: OutgoingLocationFrame)
+
     @GET("trips/{id}")
     suspend fun getTrip(@Path("id") tripId: String): TripDto
 
@@ -385,7 +404,10 @@ interface WaySyncApi {
     @DELETE("sync-points/{id}")
     suspend fun deleteSyncPoint(@Path("id") syncPointId: String)
 
-    @POST("trips/{id}/sos")
+    @GET("trips/{id}/alerts")
+    suspend fun listAlerts(@Path("id") tripId: String): List<SosEventDto>
+
+    @POST("trips/{id}/alerts")
     suspend fun triggerSos(
         @Path("id") tripId: String,
         @Body body: SosTriggerRequestDto,

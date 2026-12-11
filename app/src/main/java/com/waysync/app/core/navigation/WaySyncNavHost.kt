@@ -22,6 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.waysync.app.core.model.SosStatus
+import com.waysync.app.core.model.TripStatus
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -113,6 +119,32 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
         }
     }
 
+    // All trip destinations share one collector, socket and navigation session.
+    val liveVm: LiveMapViewModel = hiltViewModel()
+    val context = LocalContext.current
+    LaunchedEffect(liveVm) {
+        liveVm.completedTrips.collect { id ->
+            navController.navigate(TripSummary(id)) {
+                popUpTo<MapTab> { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+    LaunchedEffect(liveVm) {
+        liveVm.incomingSosId.collect { id ->
+            if (id != null && navController.currentDestination?.hasRoute<ReceivedSos>() != true) {
+                navController.navigate(ReceivedSos(id)) { launchSingleTop = true }
+            }
+        }
+    }
+    LaunchedEffect(liveVm) {
+        liveVm.error.collect { message ->
+            if (message != null) {
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                liveVm.error.value = null
+            }
+        }
+    }
     val navSessionVm: NavSessionViewModel = hiltViewModel()
     val globalNavState by navSessionVm.navigationEngine.state.collectAsStateWithLifecycle()
     val isSlowLoading by navSessionVm.networkStatusTracker.isSlowLoading.collectAsStateWithLifecycle()
@@ -252,7 +284,10 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     HomeScreen(
                         uiState = uiState,
                         onOpenNotifications = { navController.navigate(Notifications) },
-                        onOpenLiveMap = { selectTab(WaySyncTab.MAP) },
+                        onOpenLiveMap = {
+                            liveVm.selectTrip(uiState.activeTrip?.id)
+                            selectTab(WaySyncTab.MAP)
+                        },
                         onNewTrip = { navController.navigate(NewTrip()) },
                         onJoinGroup = { navController.navigate(AddGroup(AddGroupTab.JOIN.name)) },
                         onScanQr = { navController.navigate(AddGroup(AddGroupTab.JOIN.name)) },
@@ -289,7 +324,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onFilterChange = vm::setFilter,
                         onGroupClick = { group -> navController.navigate(GroupDetails(group.id)) },
                         onNewGroupClick = { navController.navigate(AddGroup(AddGroupTab.CREATE.name)) },
-                        onRefresh = vm::refreshGroups,
+                        onRefresh = { vm.refreshGroups() },
                         modifier = Modifier.statusBarsPadding(),
                     )
                 }
@@ -335,13 +370,18 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onBack = { navController.popBackStack() },
                         onInvite = {},
                         onStartTrip = { gid -> navController.navigate(NewTrip(gid)) },
-                        onOpenLiveMap = { selectTab(WaySyncTab.MAP) },
+                        onOpenLiveMap = {
+                            liveVm.selectTrip(trips.firstOrNull {
+                                it.groupId == args.groupId && it.status == TripStatus.ACTIVE
+                            }?.id)
+                            selectTab(WaySyncTab.MAP)
+                        },
                         onOpenTripSummary = { tid -> navController.navigate(TripSummary(tid)) },
                         onChangeRole = vm::changeRole,
                         onLeaveGroup = { gid ->
                             vm.leaveGroup(gid) { navController.popBackStack() }
                         },
-                        onRefresh = vm::refreshGroups,
+                        onRefresh = { vm.refreshGroups(args.groupId) },
                     )
                 }
 
@@ -389,6 +429,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onToggleAvoidTolls = { mode, avoid -> vm.refreshRouteOptions(args.tripId, mode, avoid) },
                         onUseRoute = { routeId ->
                             vm.useRoute(args.tripId, routeId) {
+                                liveVm.selectTrip(args.tripId)
                                 selectTab(WaySyncTab.MAP)
                             }
                         },
@@ -399,9 +440,11 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                 composable<TripSummary> { entry ->
                     val args = entry.toRoute<TripSummary>()
                     val vm: TripsViewModel = hiltViewModel()
-                    val trips by vm.trips.collectAsStateWithLifecycle()
+                    val summary by vm.summary.collectAsStateWithLifecycle()
+                    LaunchedEffect(args.tripId) { vm.loadSummary(args.tripId) }
                     TripSummaryScreen(
-                        trip = trips.firstOrNull { it.id == args.tripId },
+                        state = summary,
+                        onRetry = { vm.loadSummary(args.tripId) },
                         onBack = { navController.popBackStack() },
                         onDone = { navController.popBackStack() },
                     )
@@ -419,11 +462,18 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                     )
                 }
 
-                composable<MapTab> {
-                    val vm: LiveMapViewModel = hiltViewModel()
+                composable<MapTab> { entry ->
+                    val vm = liveVm
                     val uiState by vm.uiState.collectAsStateWithLifecycle()
                     val navState by vm.navState.collectAsStateWithLifecycle()
+                    val tripId = uiState.activeTrip?.id
+                    LaunchedEffect(entry, tripId, uiState.activeTrip?.status) {
+                        entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            vm.monitorMap(tripId)
+                        }
+                    }
                     LiveMapScreen(
+                        onLocationGranted = vm::permissionGranted,
                         uiState = uiState,
                         onBack = { selectTab(WaySyncTab.HOME) },
                         onOpenRouteOptions = { tid -> navController.navigate(RouteOptions(tid)) },
@@ -432,10 +482,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onOpenSendSos = { tid -> navController.navigate(SendSos(tid)) },
                         onOpenReceivedSos = { eid -> navController.navigate(ReceivedSos(eid)) },
                         onPauseOrResume = vm::pauseOrResume,
-                        onEndTrip = { tid ->
-                            vm.stopNavigation()
-                            vm.endTrip(tid) { navController.navigate(TripSummary(tid)) }
-                        },
+                        onEndTrip = vm::endTrip,
                         onDismissAlert = vm::dismissAlert,
                         onFocusMemberRoute = vm::focusMemberRoute,
                         onToggleLayers = vm::toggleLayers,
@@ -451,7 +498,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
 
                 composable<AddSyncPoint> { entry ->
                     val args = entry.toRoute<AddSyncPoint>()
-                    val vm: LiveMapViewModel = hiltViewModel()
+                    val vm = liveVm
                     val trips by vm.trips.collectAsStateWithLifecycle()
                     AddSyncPointScreen(
                         trip = trips.firstOrNull { it.id == args.tripId },
@@ -466,7 +513,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
 
                 composable<SyncPointStatus> { entry ->
                     val args = entry.toRoute<SyncPointStatus>()
-                    val vm: LiveMapViewModel = hiltViewModel()
+                    val vm = liveVm
                     val trips by vm.trips.collectAsStateWithLifecycle()
                     SyncPointStatusScreen(
                         trip = trips.firstOrNull { it.id == args.tripId },
@@ -481,6 +528,14 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                 composable<SendSos> { entry ->
                     val args = entry.toRoute<SendSos>()
                     val vm: SafetyViewModel = hiltViewModel()
+                    LaunchedEffect(vm) {
+                        vm.error.collect { message ->
+                            if (message != null) {
+                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                vm.error.value = null
+                            }
+                        }
+                    }
                     SendSosScreen(
                         onConfirmHold = {
                             vm.sendSos(args.tripId) { eventId ->
@@ -496,6 +551,14 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                 composable<SosSent> { entry ->
                     val args = entry.toRoute<SosSent>()
                     val vm: SafetyViewModel = hiltViewModel()
+                    LaunchedEffect(vm) {
+                        vm.error.collect { message ->
+                            if (message != null) {
+                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                vm.error.value = null
+                            }
+                        }
+                    }
                     val events by vm.sosEvents.collectAsStateWithLifecycle()
                     val trips by vm.trips.collectAsStateWithLifecycle()
                     val event = events.firstOrNull { it.id == args.eventId }
@@ -513,10 +576,23 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                 composable<ReceivedSos> { entry ->
                     val args = entry.toRoute<ReceivedSos>()
                     val vm: SafetyViewModel = hiltViewModel()
+                    LaunchedEffect(vm) {
+                        vm.error.collect { message ->
+                            if (message != null) {
+                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                vm.error.value = null
+                            }
+                        }
+                    }
                     val events by vm.sosEvents.collectAsStateWithLifecycle()
                     val trips by vm.trips.collectAsStateWithLifecycle()
                     val event = events.firstOrNull { it.id == args.eventId }
                     val trip = trips.firstOrNull { it.id == event?.tripId }
+                    LaunchedEffect(event?.status) {
+                        if (event?.status == SosStatus.RESOLVED && navController.currentBackStackEntry == entry) {
+                            if (!navController.popBackStack()) selectTab(WaySyncTab.HOME)
+                        }
+                    }
                     ReceivedSosScreen(
                         event = event,
                         trip = trip,
@@ -526,6 +602,8 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         },
                         onNavigateToMember = { target ->
                             if (trip != null) {
+                                vm.acknowledgeSos(args.eventId) {}
+                                navController.popBackStack()
                                 vm.navigateToMember(trip, target)
                                 selectTab(WaySyncTab.MAP)
                             }

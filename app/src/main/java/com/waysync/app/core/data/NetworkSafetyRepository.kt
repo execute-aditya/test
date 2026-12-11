@@ -10,7 +10,8 @@ import com.waysync.app.core.network.TripWebSocketClient
 import com.waysync.app.core.network.TripWsEvent
 import com.waysync.app.core.network.WaySyncApi
 import com.waysync.app.core.network.toDomain
-import java.io.IOException
+import com.waysync.app.core.location.TripSession
+import kotlinx.coroutines.flow.update
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,20 +19,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/**
- * Network-backed [SafetyRepository] for Phase 2 Slice 2D.
- * Observes live SOS alerts from [TripWebSocketClient] and delegates REST SOS/contact calls
- * to [WaySyncApi], falling back to [fallback] on [IOException] or unauthenticated dev sessions.
- */
 class NetworkSafetyRepository(
     private val api: WaySyncApi,
     private val tokenStorage: TokenStorage,
     private val wsClient: TripWebSocketClient,
-    private val fallback: FakeWaySyncRepository,
+    private val tripSession: TripSession,
     scope: CoroutineScope? = null,
 ) : SafetyRepository {
 
-    private val events = MutableStateFlow(fallback.sosEvents.value)
+    private val events = MutableStateFlow<List<SosEvent>>(emptyList())
     override val sosEvents: StateFlow<List<SosEvent>> = events.asStateFlow()
 
     init {
@@ -42,49 +38,35 @@ class NetworkSafetyRepository(
                 }
             }
         }
-        scope?.launch {
-            fallback.sosEvents.collect { local ->
-                if (tokenStorage.accessToken() == null) {
-                    events.value = local
-                }
-            }
+    }
+
+    override suspend fun refreshAlerts(tripId: String) {
+        api.listAlerts(tripId).forEach { mergeAlert(it.toDomain()) }
+    }
+
+    // A response already in flight must not undo a local acknowledgement or a resolution.
+    internal fun mergeAlert(event: SosEvent) {
+        events.update { list ->
+            val prior = list.find { it.id == event.id }
+            if (prior != null && prior.status.ordinal > event.status.ordinal) list
+            else (list.filterNot { it.id == event.id } + event).sortedByDescending { it.createdAt }
         }
     }
 
     override suspend fun sendSos(tripId: String): SosEvent {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val created = api.triggerSos(tripId, SosTriggerRequestDto()).toDomain()
-                events.value = listOf(created) + events.value.filterNot { it.id == created.id }
-                return created
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
-        }
-        return fallback.sendSos(tripId).also {
-            events.value = fallback.sosEvents.value
-        }
+        val point = tripSession.state.value.takeIf { it.activeTripId == tripId }?.lastPoint
+        val body = SosTriggerRequestDto(point?.latitude, point?.longitude)
+        return api.triggerSos(tripId, body).toDomain().also(::mergeAlert)
     }
 
     override suspend fun acknowledgeSos(eventId: String) {
-        fallback.acknowledgeSos(eventId)
-        events.value = events.value.map {
-            if (it.id == eventId) it.copy(status = SosStatus.ACKNOWLEDGED) else it
-        }
+        events.update { list -> list.map {
+            if (it.id == eventId && it.status == SosStatus.SENT) it.copy(status = SosStatus.ACKNOWLEDGED) else it
+        } }
     }
 
     override suspend fun resolveSos(eventId: String) {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val resolved = api.resolveSos(eventId).toDomain()
-                events.value = events.value.map { if (it.id == eventId) resolved else it }
-                return
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
-        }
-        fallback.resolveSos(eventId)
-        events.value = fallback.sosEvents.value
+        mergeAlert(api.resolveSos(eventId).toDomain())
     }
 
     suspend fun syncEmergencyContacts(contacts: List<EmergencyContact>) {
@@ -112,13 +94,12 @@ class NetworkSafetyRepository(
                     createdAt = Instant.now(),
                     status = SosStatus.SENT,
                 )
-                events.value = listOf(sos) + events.value.filterNot { it.id == id }
+                mergeAlert(sos)
             }
             "sos_resolved" -> {
                 val id = alert.eventId ?: return
-                events.value = events.value.map {
-                    if (it.id == id) it.copy(status = SosStatus.RESOLVED, resolvedAt = Instant.now()) else it
-                }
+                mergeAlert(SosEvent(id, alert.tripId, alert.userId, null, Instant.now(),
+                    status = SosStatus.RESOLVED, resolvedAt = Instant.now()))
             }
         }
     }

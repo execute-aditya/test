@@ -113,6 +113,10 @@ class NetworkRepositoriesTest {
             return t
         }
 
+        override suspend fun listGroupTrips(groupId: String) = trips.filter { it.groupId == groupId }
+        override suspend fun postLocation(tripId: String, frame: OutgoingLocationFrame) {}
+        override suspend fun listAlerts(tripId: String) = emptyList<SosEventDto>()
+
         override suspend fun getTrip(tripId: String): TripDto = trips.first { it.id == tripId }
 
         override suspend fun startTrip(tripId: String): TripDto =
