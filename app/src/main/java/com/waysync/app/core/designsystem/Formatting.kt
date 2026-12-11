@@ -1,5 +1,9 @@
 package com.waysync.app.core.designsystem
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.waysync.app.core.model.TravelMode
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -48,4 +52,27 @@ fun formatRelativeTime(from: Instant, now: Instant): String {
         seconds < 172800 -> "Yesterday, ${from.formatTime()}"
         else -> from.formatCompactDate()
     }
+}
+
+fun launchExternalNavigation(
+    context: Context,
+    latitude: Double,
+    longitude: Double,
+    mode: TravelMode,
+) {
+    val navMode = when (mode) {
+        TravelMode.MOTORCYCLE, TravelMode.CAR -> "driving"
+        TravelMode.BICYCLE -> "bicycling"
+        TravelMode.WALKING -> "walking"
+    }
+    val uri = Uri.parse(
+        "https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude&travelmode=$navMode",
+    )
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        setPackage("com.google.android.apps.maps")
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        }
 }

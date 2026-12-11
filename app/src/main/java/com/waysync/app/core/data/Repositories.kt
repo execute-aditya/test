@@ -29,6 +29,7 @@ interface TripRepository {
         destination: Place, mode: TravelMode, scheduledAt: Instant,
     ): Trip
     suspend fun joinTrip(tripId: String, mode: TravelMode)
+    suspend fun getRouteOptions(tripId: String, mode: TravelMode, avoidTolls: Boolean = false): List<RouteOption>
     suspend fun selectRoute(tripId: String, routeId: String)
     suspend fun setTripStatus(tripId: String, status: TripStatus)
     suspend fun leaveTrip(tripId: String)

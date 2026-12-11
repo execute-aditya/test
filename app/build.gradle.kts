@@ -13,6 +13,7 @@ val localProps = Properties().apply {
     if (file.exists()) file.inputStream().use(::load)
 }
 val apiBaseUrl = localProps.getProperty("API_BASE_URL", "http://10.0.2.2:8000/v1/")
+val mapsApiKey = localProps.getProperty("MAPS_API_KEY", "")
 
 android {
     namespace = "com.waysync.app"
@@ -26,6 +27,8 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
     buildFeatures {
@@ -71,6 +74,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.play.services.location)
+    implementation(libs.play.services.maps)
+    implementation(libs.maps.compose)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))

@@ -106,7 +106,16 @@ class TripsViewModel @Inject constructor(
 
     fun switchModeOnTrip(tripId: String, mode: TravelMode) {
         viewModelScope.launch {
-            runCatching { tripRepo.joinTrip(tripId, mode) }
+            runCatching {
+                tripRepo.joinTrip(tripId, mode)
+                tripRepo.getRouteOptions(tripId, mode, avoidTolls = false)
+            }
+        }
+    }
+
+    fun refreshRouteOptions(tripId: String, mode: TravelMode, avoidTolls: Boolean) {
+        viewModelScope.launch {
+            runCatching { tripRepo.getRouteOptions(tripId, mode, avoidTolls) }
         }
     }
 

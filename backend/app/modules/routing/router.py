@@ -1,0 +1,110 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import Settings, get_settings
+from app.core.database import get_db
+from app.core.security import get_current_user
+from app.models.tables import Route, Trip, TripMember, User
+from app.modules.routing.cache import route_cache
+from app.modules.routing.provider import GeoCoord
+from app.modules.routing.providers import build_routing_provider
+from app.modules.routing.schemas import RouteOptionResponse, SelectRouteRequest
+from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
+from app.modules.trips.schemas import TripResponse
+
+router = APIRouter(tags=["routing"])
+VALID_MODES = {"MOTORCYCLE", "CAR", "BICYCLE", "WALKING"}
+
+
+@router.get("/trips/{trip_id}/route-options", response_model=list[RouteOptionResponse])
+async def get_route_options(
+    trip_id: str,
+    mode: str | None = Query(default=None),
+    avoid_tolls: bool = Query(default=False),
+    origin_lat: float = Query(default=18.990),
+    origin_lng: float = Query(default=73.110),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[RouteOptionResponse]:
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
+    tm = (
+        await db.execute(
+            select(TripMember).where(
+                TripMember.trip_id == trip.id,
+                TripMember.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    chosen_mode = (mode or (tm.travel_mode if tm else current_user.default_mode)).upper()
+    if chosen_mode not in VALID_MODES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid travel mode")
+
+    origin = GeoCoord(lat=origin_lat, lng=origin_lng)
+    destination = GeoCoord(lat=trip.dest_lat, lng=trip.dest_lng)
+    cache_key = route_cache.make_key(origin, destination, chosen_mode, avoid_tolls)
+    cached = await route_cache.get(cache_key, settings)
+    if cached is None:
+        provider = build_routing_provider(settings)
+        cached = await provider.get_routes(origin, destination, chosen_mode, avoid_tolls)
+        await route_cache.set(cache_key, cached, settings)
+
+    return [
+        RouteOptionResponse(
+            id=c.id,
+            trip_id=trip.id,
+            user_id=current_user.id,
+            mode=c.mode,
+            provider=c.provider,
+            name=c.name,
+            polyline=c.polyline,
+            distance_m=c.distance_m,
+            duration_s=c.duration_s,
+            has_tolls=c.has_tolls,
+            note=c.note,
+        )
+        for c in cached
+    ]
+
+
+@router.put("/trips/{trip_id}/me/route", response_model=TripResponse)
+async def select_my_route(
+    trip_id: str,
+    body: SelectRouteRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TripResponse:
+    trip, _ = await _get_trip_and_check_member(db, trip_id, current_user.id)
+    tm = (
+        await db.execute(
+            select(TripMember).where(
+                TripMember.trip_id == trip.id,
+                TripMember.user_id == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if tm is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not a trip member")
+
+    mode = body.mode.upper()
+    if mode not in VALID_MODES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid travel mode")
+
+    route = Route(
+        trip_id=trip.id,
+        user_id=current_user.id,
+        mode=mode,
+        provider=body.provider,
+        polyline=body.polyline,
+        distance_m=body.distance_m,
+        duration_s=body.duration_s,
+    )
+    db.add(route)
+    await db.flush()
+
+    tm.travel_mode = mode
+    tm.selected_route_id = route.id
+    await db.commit()
+    await db.refresh(trip)
+    return await _load_trip_response(db, trip)

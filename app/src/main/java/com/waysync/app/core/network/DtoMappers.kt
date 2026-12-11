@@ -6,6 +6,7 @@ import com.waysync.app.core.model.Group
 import com.waysync.app.core.model.GroupMember
 import com.waysync.app.core.model.GroupRole
 import com.waysync.app.core.model.Place
+import com.waysync.app.core.model.RouteOption
 import com.waysync.app.core.model.SharingState
 import com.waysync.app.core.model.TravelMode
 import com.waysync.app.core.model.Trip
@@ -87,4 +88,72 @@ internal fun TripDto.toDomain(origin: Place = Place("Panvel", GeoPoint(18.990, 7
         startedAt = start,
         endedAt = end,
     )
+}
+
+internal fun RouteOptionDto.toDomain(): RouteOption {
+    val travelMode = runCatching { TravelMode.valueOf(mode.uppercase()) }.getOrDefault(TravelMode.MOTORCYCLE)
+    return RouteOption(
+        id = id,
+        tripId = tripId,
+        userId = userId,
+        mode = travelMode,
+        name = name,
+        distanceMeters = distanceM,
+        durationSeconds = durationS,
+        polyline = decodePolyline(polyline),
+        hasTolls = hasTolls,
+    )
+}
+
+internal fun encodePolyline(points: List<GeoPoint>): String {
+    val out = StringBuilder()
+    var prevLat = 0
+    var prevLng = 0
+    for (pt in points) {
+        val latE5 = Math.round(pt.latitude * 1e5).toInt()
+        val lngE5 = Math.round(pt.longitude * 1e5).toInt()
+        for (delta in intArrayOf(latE5 - prevLat, lngE5 - prevLng)) {
+            var v = if (delta < 0) (delta shl 1).inv() else (delta shl 1)
+            while (v >= 0x20) {
+                out.append(((0x20 or (v and 0x1F)) + 63).toChar())
+                v = v shr 5
+            }
+            out.append((v + 63).toChar())
+        }
+        prevLat = latE5
+        prevLng = lngE5
+    }
+    return out.toString()
+}
+
+internal fun decodePolyline(encoded: String): List<GeoPoint> {
+    if (encoded.isBlank()) return emptyList()
+    val path = mutableListOf<GeoPoint>()
+    var index = 0
+    var lat = 0
+    var lng = 0
+    while (index < encoded.length) {
+        var result = 0
+        var shift = 0
+        var b: Int
+        do {
+            b = encoded[index++].code - 63
+            result = result or ((b and 0x1F) shl shift)
+            shift += 5
+        } while (b >= 0x20 && index < encoded.length)
+        lat += if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+
+        if (index >= encoded.length) break
+        result = 0
+        shift = 0
+        do {
+            b = encoded[index++].code - 63
+            result = result or ((b and 0x1F) shl shift)
+            shift += 5
+        } while (b >= 0x20 && index < encoded.length)
+        lng += if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+
+        path.add(GeoPoint(lat / 1e5, lng / 1e5))
+    }
+    return path
 }

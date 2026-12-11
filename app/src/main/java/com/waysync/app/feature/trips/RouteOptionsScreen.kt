@@ -26,6 +26,7 @@ fun RouteOptionsScreen(
     trip: Trip?,
     currentUserId: String,
     onSwitchMode: (TravelMode) -> Unit,
+    onToggleAvoidTolls: (TravelMode, Boolean) -> Unit = { _, _ -> },
     onUseRoute: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -163,7 +164,10 @@ fun RouteOptionsScreen(
                             Text("Avoid tolls", style = MaterialTheme.typography.titleMedium, color = WaySyncColors.Text)
                             Switch(
                                 checked = avoidTolls,
-                                onCheckedChange = { avoidTolls = it },
+                                onCheckedChange = { checked ->
+                                    avoidTolls = checked
+                                    onToggleAvoidTolls(currentMode, checked)
+                                },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = WaySyncColors.Surface,
                                     checkedTrackColor = WaySyncColors.Primary,

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -35,6 +36,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.MarkerComposable
+import com.google.maps.android.compose.Polyline
+import com.google.maps.android.compose.rememberCameraPositionState
+import com.google.maps.android.compose.rememberMarkerState
+import com.waysync.app.BuildConfig
 import com.waysync.app.R
 import com.waysync.app.core.model.GeoPoint
 import com.waysync.app.core.model.Place
@@ -63,6 +75,144 @@ private fun Modifier.at(point: Offset) = layout { measurable, constraints ->
  */
 @Composable
 fun WaySyncStylizedMap(
+    routes: List<RouteOption>,
+    members: List<TripMember>,
+    destination: Place,
+    onMemberClick: (TripMember) -> Unit,
+    modifier: Modifier = Modifier,
+    syncPoint: SyncPoint? = null,
+    onSyncPointClick: ((SyncPoint) -> Unit)? = null,
+    onDestinationClick: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val useGoogleMaps = BuildConfig.MAPS_API_KEY.isNotBlank() &&
+        runCatching {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        }.getOrDefault(false)
+
+    if (useGoogleMaps) {
+        LiveGoogleMapSurface(
+            routes = routes,
+            members = members,
+            destination = destination,
+            onMemberClick = onMemberClick,
+            modifier = modifier,
+            syncPoint = syncPoint,
+            onSyncPointClick = onSyncPointClick,
+            onDestinationClick = onDestinationClick,
+        )
+    } else {
+        StylizedVectorMap(
+            routes = routes,
+            members = members,
+            destination = destination,
+            onMemberClick = onMemberClick,
+            modifier = modifier,
+            syncPoint = syncPoint,
+            onSyncPointClick = onSyncPointClick,
+            onDestinationClick = onDestinationClick,
+        )
+    }
+}
+
+@Composable
+private fun LiveGoogleMapSurface(
+    routes: List<RouteOption>,
+    members: List<TripMember>,
+    destination: Place,
+    onMemberClick: (TripMember) -> Unit,
+    modifier: Modifier = Modifier,
+    syncPoint: SyncPoint? = null,
+    onSyncPointClick: ((SyncPoint) -> Unit)? = null,
+    onDestinationClick: (() -> Unit)? = null,
+) {
+    val initialCenter = members.firstOrNull { it.position != null }?.position ?: destination.location
+    val cameraState = rememberCameraPositionState {
+        position = CameraPosition.fromLatLngZoom(LatLng(initialCenter.latitude, initialCenter.longitude), 11f)
+    }
+    val uiSettings = MapUiSettings(
+        zoomControlsEnabled = false,
+        myLocationButtonEnabled = false,
+        compassEnabled = false,
+        mapToolbarEnabled = false,
+    )
+
+    GoogleMap(
+        modifier = modifier.fillMaxSize(),
+        cameraPositionState = cameraState,
+        uiSettings = uiSettings,
+    ) {
+        routes.distinctBy { it.mode to it.polyline }.forEach { route ->
+            val pts = route.polyline.map { LatLng(it.latitude, it.longitude) }
+            if (pts.size >= 2) {
+                Polyline(points = pts, color = Color.White, width = 18f)
+                Polyline(points = pts, color = route.mode.color, width = 10f)
+            }
+        }
+
+        val destLatLng = LatLng(destination.location.latitude, destination.location.longitude)
+        MarkerComposable(
+            state = rememberMarkerState(key = "dest-${destination.name}", position = destLatLng),
+            onClick = {
+                onDestinationClick?.invoke()
+                true
+            },
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(WaySyncColors.Text, CircleShape)
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Flag, contentDescription = destination.name, modifier = Modifier.size(18.dp), tint = Color.White)
+            }
+        }
+
+        if (syncPoint != null) {
+            val syncLatLng = LatLng(syncPoint.place.location.latitude, syncPoint.place.location.longitude)
+            MarkerComposable(
+                state = rememberMarkerState(key = "sync-${syncPoint.id}", position = syncLatLng),
+                onClick = {
+                    onSyncPointClick?.invoke(syncPoint)
+                    true
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(WaySyncColors.Sync, CircleShape)
+                        .border(2.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Flag, contentDescription = syncPoint.place.name, modifier = Modifier.size(18.dp), tint = Color.White)
+                }
+            }
+        }
+
+        members.forEach { member ->
+            val pos = member.position ?: return@forEach
+            val latLng = LatLng(pos.latitude, pos.longitude)
+            MarkerComposable(
+                keys = arrayOf<Any>(member.user.id, pos.latitude, pos.longitude, member.mode),
+                state = rememberMarkerState(key = "member-${member.user.id}", position = latLng),
+                onClick = {
+                    onMemberClick(member)
+                    true
+                },
+            ) {
+                InitialsAvatar(
+                    initials = member.user.initials,
+                    background = member.user.avatarTone.color,
+                    mode = member.mode,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StylizedVectorMap(
     routes: List<RouteOption>,
     members: List<TripMember>,
     destination: Place,

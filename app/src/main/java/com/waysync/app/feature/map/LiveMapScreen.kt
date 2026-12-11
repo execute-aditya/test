@@ -531,18 +531,8 @@ fun LiveMapScreen(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             val dest = trip.destination.location
-                            val uri = Uri.parse("google.navigation:q=${dest.latitude},${dest.longitude}")
-                            val mapIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                                setPackage("com.google.android.apps.maps")
-                            }
-                            runCatching { context.startActivity(mapIntent) }
-                                .onFailure {
-                                    val fallback = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("geo:${dest.latitude},${dest.longitude}?q=${Uri.encode(trip.destination.name)}"),
-                                    )
-                                    runCatching { context.startActivity(fallback) }
-                                }
+                            val myMode = me?.mode ?: TravelMode.MOTORCYCLE
+                            launchExternalNavigation(context, dest.latitude, dest.longitude, myMode)
                         },
                     )
                     Surface(

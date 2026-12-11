@@ -254,6 +254,21 @@ class FakeWaySyncRepository(
             routes = routes, syncPoints = points).withSharing())
     }
 
+    override suspend fun getRouteOptions(
+        tripId: String,
+        mode: TravelMode,
+        avoidTolls: Boolean,
+    ): List<RouteOption> = lock.withLock {
+        val t = trips.value.first { it.id == tripId }
+        val accountId = user.value?.id ?: profile.id
+        val existing = t.routes.filter { it.userId == accountId && it.mode == mode }
+        val base = existing.ifEmpty {
+            val member = t.members.firstOrNull { it.user.id == accountId } ?: t.members.first()
+            routeOptions(tripId, member.copy(mode = mode), t.origin, t.destination)
+        }
+        if (avoidTolls) base.filterNot { it.hasTolls }.ifEmpty { base } else base
+    }
+
     override suspend fun selectRoute(tripId: String, routeId: String) = lock.withLock {
         val trip = trip(tripId)
         val member = trip.members.first { it.user.id == me().id }

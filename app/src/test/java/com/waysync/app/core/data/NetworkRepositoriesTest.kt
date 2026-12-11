@@ -127,6 +127,27 @@ class NetworkRepositoriesTest {
 
         override suspend fun joinTrip(tripId: String, body: JoinTripRequestDto): TripDto = getTrip(tripId)
         override suspend fun updateMyTripPlan(tripId: String, body: UpdateTripMeRequestDto): TripDto = getTrip(tripId)
+
+        override suspend fun getRouteOptions(
+            tripId: String,
+            mode: String,
+            avoidTolls: Boolean,
+        ): List<RouteOptionDto> = listOf(
+            RouteOptionDto(
+                id = "rt-1",
+                tripId = tripId,
+                userId = currentUser.id,
+                mode = mode,
+                provider = "fallback",
+                name = "Via Old Highway",
+                polyline = "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                distanceM = 74_000,
+                durationS = 6_720,
+                hasTolls = false,
+            ),
+        )
+
+        override suspend fun selectRoute(tripId: String, body: SelectRouteRequestDto): TripDto = getTrip(tripId)
     }
 
     @Test
@@ -157,6 +178,21 @@ class NetworkRepositoriesTest {
         val created = groupRepo.createGroup("Weekend Riders", "Panvel")
         assertEquals("WAY-TEST01", created.inviteCode)
         assertEquals(GroupRole.OWNER, created.members.single().role)
+
+        val wsClient = TripWebSocketClient(okhttp3.OkHttpClient(), tokens, kotlinx.serialization.json.Json)
+        val tripRepo = NetworkTripRepository(null, api, tokens, wsClient, fallback)
+        val createdTrip = tripRepo.createTrip(
+            groupId = created.id,
+            name = "Lonavala Sunday Run",
+            activityLabel = "Ride",
+            origin = com.waysync.app.core.model.Place("Panvel", com.waysync.app.core.model.GeoPoint(18.990, 73.110)),
+            destination = com.waysync.app.core.model.Place("Tiger Point", com.waysync.app.core.model.GeoPoint(18.694, 73.376)),
+            mode = TravelMode.MOTORCYCLE,
+            scheduledAt = Instant.now(),
+        )
+        val routeOptions = tripRepo.getRouteOptions(createdTrip.id, TravelMode.MOTORCYCLE, avoidTolls = false)
+        assertEquals(1, routeOptions.size)
+        assertEquals(3, routeOptions.single().polyline.size)
 
         authRepo.signOut()
         assertNull(tokens.accessToken())

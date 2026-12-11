@@ -356,6 +356,7 @@ fun WaySyncNavHost() {
                         trip = trips.firstOrNull { it.id == args.tripId },
                         currentUserId = vm.currentUserId,
                         onSwitchMode = { mode -> vm.switchModeOnTrip(args.tripId, mode) },
+                        onToggleAvoidTolls = { mode, avoid -> vm.refreshRouteOptions(args.tripId, mode, avoid) },
                         onUseRoute = { routeId ->
                             vm.useRoute(args.tripId, routeId) {
                                 selectTab(WaySyncTab.MAP)

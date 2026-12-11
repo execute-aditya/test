@@ -92,7 +92,49 @@ class NetworkTripRepository(
         tripList.value = fallback.trips.value
     }
 
+    override suspend fun getRouteOptions(
+        tripId: String,
+        mode: TravelMode,
+        avoidTolls: Boolean,
+    ): List<RouteOption> {
+        if (tokenStorage.accessToken() != null) {
+            try {
+                val remote = api.getRouteOptions(tripId, mode.name, avoidTolls).map { it.toDomain() }
+                tripList.value = tripList.value.map { t ->
+                    if (t.id != tripId) t
+                    else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
+                }
+                return remote
+            } catch (_: IOException) {
+                // Fall back when local dev server is offline.
+            }
+        }
+        return fallback.getRouteOptions(tripId, mode, avoidTolls)
+    }
+
     override suspend fun selectRoute(tripId: String, routeId: String) {
+        if (tokenStorage.accessToken() != null) {
+            val selected = tripList.value.firstOrNull { it.id == tripId }
+                ?.routes?.firstOrNull { it.id == routeId }
+            if (selected != null) {
+                try {
+                    val updated = api.selectRoute(
+                        tripId = tripId,
+                        body = SelectRouteRequestDto(
+                            id = selected.id,
+                            mode = selected.mode.name,
+                            polyline = encodePolyline(selected.polyline),
+                            distanceM = selected.distanceMeters,
+                            durationS = selected.durationSeconds,
+                        ),
+                    ).toDomain()
+                    upsertTrip(updated)
+                    return
+                } catch (_: IOException) {
+                    // Fall back when local dev server is offline.
+                }
+            }
+        }
         fallback.selectRoute(tripId, routeId)
         if (tokenStorage.accessToken() == null) {
             tripList.value = fallback.trips.value

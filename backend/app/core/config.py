@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 30
     sms_api_key: str = ""
     dev_otp_code: str = "123456"
+    routing_provider: str = "fallback"
+    google_routes_api_key: str = ""
+    ors_api_key: str = ""
 
 
 @lru_cache

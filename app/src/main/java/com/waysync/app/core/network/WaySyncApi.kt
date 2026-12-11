@@ -8,7 +8,9 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 @Serializable
 data class OtpRequestDto(val phone: String)
@@ -157,6 +159,31 @@ data class TripDto(
     val members: List<TripMemberDto> = emptyList(),
 )
 
+@Serializable
+data class RouteOptionDto(
+    val id: String,
+    @SerialName("trip_id") val tripId: String,
+    @SerialName("user_id") val userId: String,
+    val mode: String,
+    val provider: String = "fallback",
+    val name: String,
+    val polyline: String,
+    @SerialName("distance_m") val distanceM: Int,
+    @SerialName("duration_s") val durationS: Int,
+    @SerialName("has_tolls") val hasTolls: Boolean = false,
+    val note: String? = null,
+)
+
+@Serializable
+data class SelectRouteRequestDto(
+    val id: String? = null,
+    val mode: String,
+    val provider: String = "fallback",
+    val polyline: String,
+    @SerialName("distance_m") val distanceM: Int,
+    @SerialName("duration_s") val durationS: Int,
+)
+
 interface AuthApi {
     @POST("auth/otp/request")
     suspend fun requestOtp(@Body body: OtpRequestDto): OtpRequestResponseDto
@@ -240,5 +267,18 @@ interface WaySyncApi {
     suspend fun updateMyTripPlan(
         @Path("id") tripId: String,
         @Body body: UpdateTripMeRequestDto,
+    ): TripDto
+
+    @GET("trips/{id}/route-options")
+    suspend fun getRouteOptions(
+        @Path("id") tripId: String,
+        @Query("mode") mode: String,
+        @Query("avoid_tolls") avoidTolls: Boolean = false,
+    ): List<RouteOptionDto>
+
+    @PUT("trips/{id}/me/route")
+    suspend fun selectRoute(
+        @Path("id") tripId: String,
+        @Body body: SelectRouteRequestDto,
     ): TripDto
 }

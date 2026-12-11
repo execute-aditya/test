@@ -174,16 +174,9 @@ fun ReceivedSosScreen(
                     onClick = {
                         val lat = senderPos?.latitude ?: 18.738
                         val lng = senderPos?.longitude ?: 73.298
-                        val uri = Uri.parse("google.navigation:q=$lat,$lng")
-                        val mapIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                            setPackage("com.google.android.apps.maps")
-                        }
-                        runCatching { context.startActivity(mapIntent) }
-                            .onFailure {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng")))
-                                }
-                            }
+                        val myMode = trip?.members?.firstOrNull { it.user.id == currentUserId }?.mode
+                            ?: com.waysync.app.core.model.TravelMode.MOTORCYCLE
+                        launchExternalNavigation(context, lat, lng, myMode)
                     },
                 )
                 Row(
