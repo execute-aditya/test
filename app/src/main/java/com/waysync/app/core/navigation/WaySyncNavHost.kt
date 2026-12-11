@@ -412,7 +412,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onSelectSuggestion = vm::selectPlaceSuggestion,
                         onActivityChange = vm::setActivity,
                         onModeChange = vm::setMode,
-                        onCycleStartTime = vm::cycleStartTime,
+                        onSetStartTime = vm::setStartTime,
                         onSeeRouteOptions = vm::createTripAndOpenRoutes,
                         onBack = { navController.popBackStack() },
                     )

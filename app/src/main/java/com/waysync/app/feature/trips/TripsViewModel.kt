@@ -113,7 +113,7 @@ class TripsViewModel @Inject constructor(
         if (point == null && name.trim().length >= 3 && name != "Current Location" && photonSearch != null) {
             originSearchJob?.cancel()
             originSearchJob = viewModelScope.launch {
-                delay(250)
+                delay(350)
                 val bias = tripSession.state.value.lastPoint
                 val results = photonSearch.search(name, bias)
                 draft.update { it.copy(originSuggestions = results) }
@@ -153,7 +153,7 @@ class TripsViewModel @Inject constructor(
         if (point == null && name.trim().length >= 3 && photonSearch != null) {
             searchJob?.cancel()
             searchJob = viewModelScope.launch {
-                delay(250)
+                delay(350)
                 val bias = tripSession.state.value.lastPoint ?: draft.value.originLocation
                 val results = photonSearch.search(name, bias)
                 draft.update { it.copy(placeSuggestions = results) }
@@ -177,10 +177,7 @@ class TripsViewModel @Inject constructor(
 
     fun setActivity(label: String) = draft.update { it.copy(activityLabel = label) }
     fun setMode(mode: TravelMode) = draft.update { it.copy(mode = mode) }
-    fun cycleStartTime() = draft.update {
-        val next = it.scheduledAt.plusSeconds(6 * 3600)
-        it.copy(scheduledAt = next)
-    }
+    fun setStartTime(instant: Instant) = draft.update { it.copy(scheduledAt = instant) }
 
     fun createTripAndOpenRoutes() {
         val current = draft.value
