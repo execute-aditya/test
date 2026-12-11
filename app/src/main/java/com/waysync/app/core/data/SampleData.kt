@@ -150,9 +150,23 @@ internal fun routeOptions(
         TravelMode.BICYCLE -> 248
         TravelMode.WALKING -> 900
     }
-    fun option(index: Int, name: String, km: Int, duration: Int, path: List<GeoPoint>, toll: Boolean = false) =
-        RouteOption("$tripId-${member.user.id}-$index", tripId, member.user.id,
-            member.mode, name, km * 1000, duration * 60, path, toll)
+    fun option(index: Int, name: String, km: Int, duration: Int, path: List<GeoPoint>, toll: Boolean = false): RouteOption {
+        val distM = km * 1000
+        val durS = duration * 60
+        val steps = buildSampleSteps(path, distM, durS, name)
+        return RouteOption(
+            id = "$tripId-${member.user.id}-$index",
+            tripId = tripId,
+            userId = member.user.id,
+            mode = member.mode,
+            name = name,
+            distanceMeters = distM,
+            durationSeconds = durS,
+            polyline = path,
+            hasTolls = toll,
+            steps = steps,
+        )
+    }
     if (!corridor) {
         val middle = GeoPoint((origin.location.latitude + destination.location.latitude) / 2 + 0.025,
             (origin.location.longitude + destination.location.longitude) / 2 + 0.02)
@@ -169,5 +183,52 @@ internal fun routeOptions(
         }
         add(option(2, "Via Khopoli bypass", 79, minutes + 11,
             listOf(origin.location, GeoPoint(18.860, 73.305), destination.location)))
+    }
+}
+
+internal fun buildSampleSteps(
+    path: List<GeoPoint>,
+    totalDistanceMeters: Int,
+    totalDurationSeconds: Int,
+    routeName: String,
+): List<RouteStep> {
+    if (path.size < 2) return emptyList()
+    val expanded = if (path.size == 2) {
+        val mid = GeoPoint(
+            (path[0].latitude + path[1].latitude) / 2.0,
+            (path[0].longitude + path[1].longitude) / 2.0,
+        )
+        listOf(path[0], mid, path[1])
+    } else {
+        path
+    }
+    val segs = expanded.size - 1
+    val maneuvers = listOf("DEPART", "TURN_RIGHT", "KEEP_LEFT", "ROUNDABOUT", "TURN_LEFT", "ARRIVE")
+    val road = routeName.removePrefix("Via ").trim().ifBlank { "Main Corridor" }
+    return (0 until segs).map { i ->
+        val isFirst = i == 0
+        val isLast = i == segs - 1
+        val maneuver = when {
+            isFirst -> "DEPART"
+            isLast -> "ARRIVE"
+            else -> maneuvers[i % (maneuvers.size - 1).coerceAtLeast(1)]
+        }
+        val instruction = when {
+            isFirst -> "Head southeast toward $road"
+            isLast -> "Arrive at destination"
+            maneuver == "TURN_LEFT" -> "Turn left onto $road"
+            maneuver == "TURN_RIGHT" -> "Turn right onto Khopoli Link Rd"
+            maneuver == "KEEP_LEFT" -> "Keep left to stay on $road"
+            else -> "At the roundabout, take the 2nd exit onto $road"
+        }
+        RouteStep(
+            stepIndex = i,
+            instruction = instruction,
+            maneuver = maneuver,
+            distanceMeters = (totalDistanceMeters / segs).coerceAtLeast(50),
+            durationSeconds = (totalDurationSeconds / segs).coerceAtLeast(15),
+            startLocation = expanded[i],
+            endLocation = expanded[i + 1],
+        )
     }
 }

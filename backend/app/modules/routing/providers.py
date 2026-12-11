@@ -6,7 +6,9 @@ from app.modules.routing.provider import (
     EtaResult,
     GeoCoord,
     RouteCandidate,
+    RouteStep,
     RoutingProvider,
+    decode_polyline,
     encode_polyline,
 )
 
@@ -35,6 +37,73 @@ def _speed_mps(mode: str) -> float:
     }.get(mode.upper(), 12.0)
 
 
+def _build_synthetic_steps(
+    waypoints: list[GeoCoord],
+    total_distance_m: int,
+    total_duration_s: int,
+    route_name: str,
+    mode: str,
+) -> list[RouteStep]:
+    if len(waypoints) < 2:
+        return []
+    segment_count = len(waypoints) - 1
+    maneuvers = ["DEPART", "TURN_RIGHT", "KEEP_LEFT", "ROUNDABOUT", "TURN_LEFT", "ARRIVE"]
+    road_names = [
+        route_name.removeprefix("Via ").strip() or "Main Corridor",
+        "Station Link Rd",
+        "Bypass Junction",
+        "Khopoli Exit",
+        "Ghat Approach Rd",
+        "Destination",
+    ]
+    steps: list[RouteStep] = []
+    for i in range(segment_count):
+        start = waypoints[i]
+        end = waypoints[i + 1]
+        is_first = i == 0
+        is_last = i == segment_count - 1
+        maneuver = "DEPART" if is_first else ("ARRIVE" if is_last else maneuvers[i % (len(maneuvers) - 1) or 1])
+        road = road_names[i % len(road_names)]
+        if is_first:
+            verb = "Walk" if mode.upper() == "WALKING" else ("Ride" if mode.upper() in {"MOTORCYCLE", "BICYCLE"} else "Drive")
+            instruction = f"{verb} southeast toward {road}"
+        elif is_last:
+            instruction = "Arrive at your destination"
+        elif maneuver == "TURN_LEFT":
+            instruction = f"Turn left onto {road}"
+        elif maneuver == "TURN_RIGHT":
+            instruction = f"Turn right onto {road}"
+        elif maneuver == "KEEP_LEFT":
+            instruction = f"Keep left to stay on {road}"
+        elif maneuver == "ROUNDABOUT":
+            instruction = f"At the roundabout, take the 2nd exit onto {road}"
+        else:
+            instruction = f"Continue onto {road}"
+
+        dist = max(50, total_distance_m // segment_count)
+        dur = max(15, total_duration_s // segment_count)
+        steps.append(
+            RouteStep(
+                step_index=i,
+                instruction=instruction,
+                maneuver=maneuver,
+                distance_m=dist,
+                duration_s=dur,
+                start_lat=start.lat,
+                start_lng=start.lng,
+                end_lat=end.lat,
+                end_lng=end.lng,
+            )
+        )
+    return steps
+
+
+def _interpolate_waypoints(origin: GeoCoord, mid: GeoCoord, destination: GeoCoord) -> list[GeoCoord]:
+    q1 = GeoCoord((origin.lat + mid.lat) / 2.0, (origin.lng + mid.lng) / 2.0)
+    q3 = GeoCoord((mid.lat + destination.lat) / 2.0, (mid.lng + destination.lng) / 2.0)
+    return [origin, q1, mid, q3, destination]
+
+
 class FallbackRoutingProvider(RoutingProvider):
     """Deterministic multi-route generator calibrated per travel mode."""
 
@@ -53,15 +122,13 @@ class FallbackRoutingProvider(RoutingProvider):
 
         direct_dist = int(straight_m * 1.18)
         direct_dur = max(300, int(direct_dist / speed))
-        direct_poly = encode_polyline(
-            [origin, GeoCoord(mid_lat, mid_lng), destination]
-        )
+        direct_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat, mid_lng), destination)
+        direct_poly = encode_polyline(direct_pts)
 
         scenic_dist = int(straight_m * 1.32)
         scenic_dur = max(360, int(scenic_dist / (speed * 0.94)))
-        scenic_poly = encode_polyline(
-            [origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination]
-        )
+        scenic_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat + 0.025, mid_lng + 0.02), destination)
+        scenic_poly = encode_polyline(scenic_pts)
 
         candidates = [
             RouteCandidate(
@@ -73,15 +140,15 @@ class FallbackRoutingProvider(RoutingProvider):
                 distance_m=direct_dist,
                 duration_s=direct_dur,
                 has_tolls=False,
+                steps=_build_synthetic_steps(direct_pts, direct_dist, direct_dur, "Via Old Mumbai-Pune Highway", m),
             )
         ]
 
         if m == "CAR" and not avoid_tolls:
             toll_dist = int(straight_m * 1.24)
             toll_dur = max(280, int(toll_dist / (speed * 1.12)))
-            toll_poly = encode_polyline(
-                [origin, GeoCoord(mid_lat - 0.018, mid_lng - 0.015), destination]
-            )
+            toll_pts = _interpolate_waypoints(origin, GeoCoord(mid_lat - 0.018, mid_lng - 0.015), destination)
+            toll_poly = encode_polyline(toll_pts)
             candidates.append(
                 RouteCandidate(
                     id=f"rt-{uuid4().hex[:8]}",
@@ -92,19 +159,22 @@ class FallbackRoutingProvider(RoutingProvider):
                     distance_m=toll_dist,
                     duration_s=toll_dur,
                     has_tolls=True,
+                    steps=_build_synthetic_steps(toll_pts, toll_dist, toll_dur, "Via Expressway", m),
                 )
             )
 
+        scenic_name = "Via Khopoli bypass" if m != "WALKING" else "Scenic trail"
         candidates.append(
             RouteCandidate(
                 id=f"rt-{uuid4().hex[:8]}",
-                name="Via Khopoli bypass" if m != "WALKING" else "Scenic trail",
+                name=scenic_name,
                 mode=m,
                 provider="fallback",
                 polyline=scenic_poly,
                 distance_m=scenic_dist,
                 duration_s=scenic_dur,
                 has_tolls=False,
+                steps=_build_synthetic_steps(scenic_pts, scenic_dist, scenic_dur, scenic_name, m),
             )
         )
         return candidates
@@ -175,7 +245,11 @@ class GoogleRoutesProvider(RoutingProvider):
         }
         headers = {
             "X-Goog-Api-Key": self._api_key,
-            "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description",
+            "X-Goog-FieldMask": (
+                "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description,"
+                "routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,"
+                "routes.legs.steps.staticDuration,routes.legs.steps.startLocation,routes.legs.steps.endLocation"
+            ),
         }
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(
@@ -192,17 +266,48 @@ class GoogleRoutesProvider(RoutingProvider):
         out: list[RouteCandidate] = []
         for idx, item in enumerate(routes):
             dur_str = str(item.get("duration", "0s")).rstrip("s")
+            steps: list[RouteStep] = []
+            step_idx = 0
+            for leg in item.get("legs", []):
+                for st in leg.get("steps", []):
+                    nav = st.get("navigationInstruction", {})
+                    s_loc = st.get("startLocation", {}).get("latLng", {})
+                    e_loc = st.get("endLocation", {}).get("latLng", {})
+                    s_dur = str(st.get("staticDuration", "0s")).rstrip("s") or "0"
+                    steps.append(
+                        RouteStep(
+                            step_index=step_idx,
+                            instruction=nav.get("instructions") or "Continue",
+                            maneuver=nav.get("maneuver") or ("DEPART" if step_idx == 0 else "STRAIGHT"),
+                            distance_m=int(st.get("distanceMeters", 0)),
+                            duration_s=int(float(s_dur)),
+                            start_lat=float(s_loc.get("latitude", origin.lat)),
+                            start_lng=float(s_loc.get("longitude", origin.lng)),
+                            end_lat=float(e_loc.get("latitude", destination.lat)),
+                            end_lng=float(e_loc.get("longitude", destination.lng)),
+                        )
+                    )
+                    step_idx += 1
+
+            poly = item.get("polyline", {}).get("encodedPolyline", "")
+            dist_m = int(item.get("distanceMeters", 0))
+            dur_s = int(float(dur_str))
+            if not steps and poly:
+                pts = decode_polyline(poly)
+                steps = _build_synthetic_steps(pts, dist_m, dur_s, item.get("description") or "Route", mode)
+
             out.append(
                 RouteCandidate(
                     id=f"google-{uuid4().hex[:8]}",
                     name=item.get("description") or f"Route {idx + 1}",
                     mode=mode,
                     provider="google",
-                    polyline=item.get("polyline", {}).get("encodedPolyline", ""),
-                    distance_m=int(item.get("distanceMeters", 0)),
-                    duration_s=int(float(dur_str)),
+                    polyline=poly,
+                    distance_m=dist_m,
+                    duration_s=dur_s,
                     has_tolls=not avoid_tolls and idx == 1,
                     note=note,
+                    steps=steps,
                 )
             )
         return out
@@ -260,20 +365,59 @@ class OpenRouteServiceProvider(RoutingProvider):
                 )
                 resp.raise_for_status()
                 data = resp.json()
+            ors_maneuver_map = {
+                0: "TURN_LEFT",
+                1: "TURN_RIGHT",
+                2: "TURN_SHARP_LEFT",
+                3: "TURN_SHARP_RIGHT",
+                4: "KEEP_LEFT",
+                5: "KEEP_RIGHT",
+                6: "STRAIGHT",
+                7: "ROUNDABOUT",
+                8: "ROUNDABOUT",
+                10: "ARRIVE",
+                11: "DEPART",
+            }
             out: list[RouteCandidate] = []
             for idx, rt in enumerate(data.get("routes", [])):
                 summary = rt.get("summary", {})
+                poly = rt.get("geometry", "")
+                pts = decode_polyline(poly) if poly else [origin, destination]
+                steps: list[RouteStep] = []
+                for seg in rt.get("segments", []):
+                    for step_idx, st in enumerate(seg.get("steps", [])):
+                        wp = st.get("way_points", [0, len(pts) - 1])
+                        start_pt = pts[min(wp[0], len(pts) - 1)]
+                        end_pt = pts[min(wp[-1], len(pts) - 1)]
+                        steps.append(
+                            RouteStep(
+                                step_index=len(steps),
+                                instruction=st.get("instruction") or "Continue",
+                                maneuver=ors_maneuver_map.get(st.get("type", 6), "STRAIGHT"),
+                                distance_m=int(st.get("distance", 0)),
+                                duration_s=int(st.get("duration", 0)),
+                                start_lat=start_pt.lat,
+                                start_lng=start_pt.lng,
+                                end_lat=end_pt.lat,
+                                end_lng=end_pt.lng,
+                            )
+                        )
+                dist_m = int(summary.get("distance", 0))
+                dur_s = int(summary.get("duration", 0))
+                if not steps:
+                    steps = _build_synthetic_steps(pts, dist_m, dur_s, f"Route {idx + 1}", m)
                 out.append(
                     RouteCandidate(
                         id=f"ors-{uuid4().hex[:8]}",
                         name=f"Route {idx + 1}",
                         mode=m,
                         provider="ors",
-                        polyline=rt.get("geometry", ""),
-                        distance_m=int(summary.get("distance", 0)),
-                        duration_s=int(summary.get("duration", 0)),
+                        polyline=poly,
+                        distance_m=dist_m,
+                        duration_s=dur_s,
                         has_tolls=False,
                         note=note,
+                        steps=steps,
                     )
                 )
             if out:

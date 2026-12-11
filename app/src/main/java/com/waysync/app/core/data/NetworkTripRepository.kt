@@ -25,9 +25,10 @@ class NetworkTripRepository(
     private val wsClient: TripWebSocketClient,
     private val fallback: FakeWaySyncRepository,
     scope: CoroutineScope? = null,
+    userFlow: StateFlow<User?>? = null,
 ) : TripRepository {
 
-    private val tripList = MutableStateFlow(fallback.trips.value)
+    private val tripList = MutableStateFlow<List<Trip>>(emptyList())
     override val trips: StateFlow<List<Trip>> = tripList.asStateFlow()
 
     init {
@@ -36,10 +37,10 @@ class NetworkTripRepository(
                 applyWsEvent(event)
             }
         }
-        scope?.launch {
-            fallback.trips.collect { localTrips ->
-                if (tokenStorage.accessToken() == null) {
-                    tripList.value = localTrips
+        if (scope != null && userFlow != null) {
+            scope.launch {
+                userFlow.collect { user ->
+                    if (user != null) refreshMyTrips() else tripList.value = emptyList()
                 }
             }
         }
@@ -54,42 +55,24 @@ class NetworkTripRepository(
         mode: TravelMode,
         scheduledAt: Instant,
     ): Trip {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val created = api.createTrip(
-                    groupId = groupId,
-                    body = CreateTripRequestDto(
-                        name = name.trim(),
-                        activityLabel = activityLabel,
-                        destLat = destination.location.latitude,
-                        destLng = destination.location.longitude,
-                        destName = destination.name.trim(),
-                        travelMode = mode.name,
-                    ),
-                ).toDomain(origin)
-                tripList.value = tripList.value + created
-                return created
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
-        }
-        return fallback.createTrip(groupId, name, activityLabel, origin, destination, mode, scheduledAt).also {
-            tripList.value = fallback.trips.value
-        }
+        val created = api.createTrip(
+            groupId = groupId,
+            body = CreateTripRequestDto(
+                name = name.trim(),
+                activityLabel = activityLabel,
+                destLat = destination.location.latitude,
+                destLng = destination.location.longitude,
+                destName = destination.name.trim(),
+                travelMode = mode.name,
+            ),
+        ).toDomain(origin)
+        tripList.value = tripList.value + created
+        return created
     }
 
     override suspend fun joinTrip(tripId: String, mode: TravelMode) {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val updated = api.joinTrip(tripId, JoinTripRequestDto(mode.name)).toDomain()
-                upsertTrip(updated)
-                return
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
-        }
-        fallback.joinTrip(tripId, mode)
-        tripList.value = fallback.trips.value
+        val updated = api.joinTrip(tripId, JoinTripRequestDto(mode.name)).toDomain()
+        upsertTrip(updated)
     }
 
     override suspend fun getRouteOptions(
@@ -97,105 +80,73 @@ class NetworkTripRepository(
         mode: TravelMode,
         avoidTolls: Boolean,
     ): List<RouteOption> {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val remote = api.getRouteOptions(tripId, mode.name, avoidTolls).map { it.toDomain() }
-                tripList.value = tripList.value.map { t ->
-                    if (t.id != tripId) t
-                    else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
-                }
-                return remote
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
+        val remote = api.getRouteOptions(tripId, mode.name, avoidTolls).map { it.toDomain() }
+        tripList.value = tripList.value.map { t ->
+            if (t.id != tripId) t
+            else t.copy(routes = t.routes.filterNot { it.mode == mode } + remote)
         }
-        return fallback.getRouteOptions(tripId, mode, avoidTolls)
+        return remote
     }
 
     override suspend fun selectRoute(tripId: String, routeId: String) {
-        if (tokenStorage.accessToken() != null) {
-            val selected = tripList.value.firstOrNull { it.id == tripId }
-                ?.routes?.firstOrNull { it.id == routeId }
-            if (selected != null) {
-                try {
-                    val updated = api.selectRoute(
-                        tripId = tripId,
-                        body = SelectRouteRequestDto(
-                            id = selected.id,
-                            mode = selected.mode.name,
-                            polyline = encodePolyline(selected.polyline),
-                            distanceM = selected.distanceMeters,
-                            durationS = selected.durationSeconds,
-                        ),
-                    ).toDomain()
-                    upsertTrip(updated)
-                    return
-                } catch (_: IOException) {
-                    // Fall back when local dev server is offline.
-                }
-            }
-        }
-        fallback.selectRoute(tripId, routeId)
-        if (tokenStorage.accessToken() == null) {
-            tripList.value = fallback.trips.value
-        }
+        val selected = tripList.value.firstOrNull { it.id == tripId }
+            ?.routes?.firstOrNull { it.id == routeId }
+            ?: return
+        val updated = api.selectRoute(
+            tripId = tripId,
+            body = SelectRouteRequestDto(
+                id = selected.id,
+                mode = selected.mode.name,
+                polyline = encodePolyline(selected.polyline),
+                distanceM = selected.distanceMeters,
+                durationS = selected.durationSeconds,
+            ),
+        ).toDomain()
+        upsertTrip(updated)
     }
 
     override suspend fun setTripStatus(tripId: String, status: TripStatus) {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val updated = when (status) {
-                    TripStatus.ACTIVE -> api.startTrip(tripId).toDomain()
-                    TripStatus.PAUSED -> api.pauseTrip(tripId).toDomain()
-                    TripStatus.COMPLETED -> api.endTrip(tripId).toDomain()
-                    TripStatus.PLANNED -> error("Cannot reset a trip")
-                }
-                upsertTrip(updated)
-                syncTrackingService(updated)
-                return
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
+        val updated = when (status) {
+            TripStatus.ACTIVE -> api.startTrip(tripId).toDomain()
+            TripStatus.PAUSED -> api.pauseTrip(tripId).toDomain()
+            TripStatus.COMPLETED -> api.endTrip(tripId).toDomain()
+            TripStatus.PLANNED -> error("Cannot reset a trip")
         }
-        fallback.setTripStatus(tripId, status)
-        tripList.value = fallback.trips.value
-        tripList.value.firstOrNull { it.id == tripId }?.let(::syncTrackingService)
+        upsertTrip(updated)
+        syncTrackingService(updated)
     }
 
     override suspend fun leaveTrip(tripId: String) {
-        fallback.leaveTrip(tripId)
-        tripList.value = fallback.trips.value
+        tripList.value = tripList.value.filterNot { it.id == tripId }
         context?.let { LocationTrackingService.stop(it) }
     }
 
     override suspend fun addSyncPoint(tripId: String, place: Place, meetAt: Instant): SyncPoint {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val created = api.createSyncPoint(
-                    tripId = tripId,
-                    body = CreateSyncPointRequestDto(
-                        name = place.name.trim(),
-                        lat = place.location.latitude,
-                        lng = place.location.longitude,
-                    ),
-                ).toDomain(meetAt)
-                tripList.value = tripList.value.map { t ->
-                    if (t.id != tripId) t else t.copy(syncPoints = t.syncPoints + created)
-                }
-                return created
-            } catch (_: IOException) {
-                // Fall back when local dev server is offline.
-            }
+        val created = api.createSyncPoint(
+            tripId = tripId,
+            body = CreateSyncPointRequestDto(
+                name = place.name.trim(),
+                lat = place.location.latitude,
+                lng = place.location.longitude,
+            ),
+        ).toDomain(meetAt)
+        tripList.value = tripList.value.map { t ->
+            if (t.id != tripId) t else t.copy(syncPoints = t.syncPoints + created)
         }
-        return fallback.addSyncPoint(tripId, place, meetAt).also {
-            if (tokenStorage.accessToken() == null) tripList.value = fallback.trips.value
-        }
+        return created
     }
 
     override suspend fun markArrived(tripId: String, syncPointId: String, userId: String) {
-        fallback.markArrived(tripId, syncPointId, userId)
-        if (tokenStorage.accessToken() == null) {
-            tripList.value = fallback.trips.value
+        tripList.value = tripList.value.map { trip ->
+            if (trip.id != tripId) trip
+            else trip.copy(
+                syncPoints = trip.syncPoints.map { sp ->
+                    if (sp.id != syncPointId) sp
+                    else sp.copy(
+                        arrivals = sp.arrivals + (userId to SyncArrival(Instant.now(), Instant.now())),
+                    )
+                },
+            )
         }
     }
 
@@ -203,7 +154,18 @@ class NetworkTripRepository(
         if (tokenStorage.accessToken() == null) return
         runCatching {
             val remote = api.listMyTrips().map { it.toDomain() }
-            remote.forEach(::upsertTrip)
+            val existingById = tripList.value.associateBy { it.id }
+            tripList.value = remote.map { updated ->
+                val existing = existingById[updated.id]
+                if (existing != null) {
+                    updated.copy(
+                        routes = existing.routes,
+                        syncPoints = existing.syncPoints,
+                    )
+                } else {
+                    updated
+                }
+            }
         }
     }
 

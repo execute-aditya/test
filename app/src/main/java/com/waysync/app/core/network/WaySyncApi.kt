@@ -160,6 +160,19 @@ data class TripDto(
 )
 
 @Serializable
+data class RouteStepDto(
+    @SerialName("step_index") val stepIndex: Int,
+    val instruction: String,
+    val maneuver: String,
+    @SerialName("distance_m") val distanceM: Int,
+    @SerialName("duration_s") val durationS: Int,
+    @SerialName("start_lat") val startLat: Double,
+    @SerialName("start_lng") val startLng: Double,
+    @SerialName("end_lat") val endLat: Double,
+    @SerialName("end_lng") val endLng: Double,
+)
+
+@Serializable
 data class RouteOptionDto(
     val id: String,
     @SerialName("trip_id") val tripId: String,
@@ -172,6 +185,7 @@ data class RouteOptionDto(
     @SerialName("duration_s") val durationS: Int,
     @SerialName("has_tolls") val hasTolls: Boolean = false,
     val note: String? = null,
+    val steps: List<RouteStepDto> = emptyList(),
 )
 
 @Serializable

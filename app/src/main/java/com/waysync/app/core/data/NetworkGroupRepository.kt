@@ -2,6 +2,7 @@ package com.waysync.app.core.data
 
 import com.waysync.app.core.model.Group
 import com.waysync.app.core.model.GroupRole
+import com.waysync.app.core.model.User
 import com.waysync.app.core.network.CreateGroupRequestDto
 import com.waysync.app.core.network.TokenStorage
 import com.waysync.app.core.network.UpdateMemberRoleRequestDto
@@ -24,92 +25,62 @@ class NetworkGroupRepository(
     private val tokenStorage: TokenStorage,
     private val fallback: FakeWaySyncRepository,
     scope: CoroutineScope? = null,
+    userFlow: StateFlow<User?>? = null,
 ) : GroupRepository {
 
-    private val groupList = MutableStateFlow(fallback.groups.value)
+    private val groupList = MutableStateFlow<List<Group>>(emptyList())
     override val groups: StateFlow<List<Group>> = groupList.asStateFlow()
 
     init {
         scope?.launch {
             refreshGroups()
         }
+        if (scope != null && userFlow != null) {
+            scope.launch {
+                userFlow.collect { user ->
+                    if (user != null) refreshGroups()
+                }
+            }
+        }
     }
 
     suspend fun refreshGroups() {
-        if (tokenStorage.accessToken() == null) {
-            groupList.value = fallback.groups.value
+        if (tokenStorage.accessToken().isNullOrBlank()) {
+            groupList.value = emptyList()
             return
         }
-        try {
+        runCatching {
             groupList.value = api.listGroups().map { it.toDomain() }
-        } catch (_: IOException) {
-            groupList.value = fallback.groups.value
         }
     }
 
     override suspend fun createGroup(name: String, description: String, expiresAt: Instant?): Group {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val created = api.createGroup(
-                    CreateGroupRequestDto(
-                        name = name.trim(),
-                        description = description.trim(),
-                        expiresAt = expiresAt?.toString(),
-                    ),
-                ).toDomain()
-                groupList.value = groupList.value + created
-                return created
-            } catch (_: IOException) {
-                // Fall back when dev server is offline.
-            }
-        }
-        return fallback.createGroup(name, description, expiresAt).also {
-            groupList.value = fallback.groups.value
-        }
+        val created = api.createGroup(
+            CreateGroupRequestDto(
+                name = name.trim(),
+                description = description.trim(),
+                expiresAt = expiresAt?.toString(),
+            ),
+        ).toDomain()
+        groupList.value = groupList.value + created
+        return created
     }
 
     override suspend fun joinGroup(inviteCode: String): Group {
         val clean = inviteCode.trim().uppercase()
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val joined = api.joinByCode(clean).toDomain()
-                groupList.value = groupList.value.filterNot { it.id == joined.id } + joined
-                return joined
-            } catch (_: IOException) {
-                // Fall back when dev server is offline.
-            }
-        }
-        return fallback.joinGroup(clean).also {
-            groupList.value = fallback.groups.value
-        }
+        val joined = api.joinByCode(clean).toDomain()
+        groupList.value = groupList.value.filterNot { it.id == joined.id } + joined
+        return joined
     }
 
     override suspend fun leaveGroup(groupId: String) {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val me = api.getMe()
-                api.removeMember(groupId, me.id)
-                groupList.value = groupList.value.filterNot { it.id == groupId }
-                return
-            } catch (_: IOException) {
-                // Fall back when dev server is offline.
-            }
-        }
-        fallback.leaveGroup(groupId)
-        groupList.value = fallback.groups.value
+        val me = api.getMe()
+        api.removeMember(groupId, me.id)
+        groupList.value = groupList.value.filterNot { it.id == groupId }
     }
 
     override suspend fun changeRole(groupId: String, userId: String, role: GroupRole) {
-        if (tokenStorage.accessToken() != null) {
-            try {
-                val updated = api.changeMemberRole(groupId, userId, UpdateMemberRoleRequestDto(role.name)).toDomain()
-                groupList.value = groupList.value.map { if (it.id == groupId) updated else it }
-                return
-            } catch (_: IOException) {
-                // Fall back when dev server is offline.
-            }
-        }
-        fallback.changeRole(groupId, userId, role)
-        groupList.value = fallback.groups.value
+        val updated = api.changeMemberRole(groupId, userId, UpdateMemberRoleRequestDto(role.name)).toDomain()
+        groupList.value = groupList.value.map { if (it.id == groupId) updated else it }
     }
 }

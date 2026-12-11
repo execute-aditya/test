@@ -1,6 +1,18 @@
 from pydantic import BaseModel, Field
 
 
+class RouteStepResponse(BaseModel):
+    step_index: int
+    instruction: str
+    maneuver: str
+    distance_m: int
+    duration_s: int
+    start_lat: float
+    start_lng: float
+    end_lat: float
+    end_lng: float
+
+
 class RouteOptionResponse(BaseModel):
     id: str
     trip_id: str
@@ -13,6 +25,7 @@ class RouteOptionResponse(BaseModel):
     duration_s: int
     has_tolls: bool = False
     note: str | None = None
+    steps: list[RouteStepResponse] = []
 
 
 class SelectRouteRequest(BaseModel):

@@ -3,6 +3,7 @@ package com.waysync.app.feature.auth
 import com.waysync.app.core.data.FakeWaySyncRepository
 import com.waysync.app.core.data.InMemorySessionStorage
 import com.waysync.app.core.data.SessionState
+import com.waysync.app.core.network.InMemoryTokenStorage
 import com.waysync.app.core.model.AvatarTone
 import com.waysync.app.core.model.TravelMode
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,7 @@ class AuthViewModelTest {
     fun phoneOtpFlowAndProfileSetupUpdateRepository() = runTest(dispatcher) {
         val session = InMemorySessionStorage()
         val repo = FakeWaySyncRepository(sessionStorage = session)
-        val vm = AuthViewModel(repo, repo, session)
+        val vm = AuthViewModel(repo, repo, session, InMemoryTokenStorage())
 
         assertEquals(StartupDestination.ONBOARDING, vm.startupDestination())
         assertNull(repo.currentUser.value)
@@ -87,7 +88,7 @@ class AuthViewModelTest {
     fun invalidCodeAndGoogleSignInWorkAsExpected() = runTest(dispatcher) {
         val session = InMemorySessionStorage()
         val repo = FakeWaySyncRepository(sessionStorage = session)
-        val vm = AuthViewModel(repo, repo, session)
+        val vm = AuthViewModel(repo, repo, session, InMemoryTokenStorage())
 
         vm.editPhone("9876543210")
         vm.sendOtp()

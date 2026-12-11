@@ -66,6 +66,16 @@ data class TripMember(
     }
 }
 
+data class RouteStep(
+    val stepIndex: Int,
+    val instruction: String,
+    val maneuver: String,
+    val distanceMeters: Int,
+    val durationSeconds: Int,
+    val startLocation: GeoPoint,
+    val endLocation: GeoPoint,
+)
+
 data class RouteOption(
     val id: String,
     val tripId: String,
@@ -76,6 +86,7 @@ data class RouteOption(
     val durationSeconds: Int,
     val polyline: List<GeoPoint>,
     val hasTolls: Boolean = false,
+    val steps: List<RouteStep> = emptyList(),
 )
 
 data class SyncArrival(val eta: Instant, val arrivedAt: Instant? = null) {

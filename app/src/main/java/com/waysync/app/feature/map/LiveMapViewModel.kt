@@ -8,6 +8,8 @@ import com.waysync.app.core.data.TripRepository
 import com.waysync.app.core.location.TripSession
 import com.waysync.app.core.location.TripSessionState
 import com.waysync.app.core.model.*
+import com.waysync.app.core.navigation.NavigationUiState
+import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
@@ -39,9 +41,11 @@ class LiveMapViewModel @Inject constructor(
     private val tripRepo: TripRepository,
     safetyRepo: SafetyRepository,
     tripSession: TripSession,
+    private val navigationEngine: TurnByTurnNavigationEngine,
 ) : ViewModel() {
 
     val sessionState: StateFlow<TripSessionState> = tripSession.state
+    val navState: StateFlow<NavigationUiState> = navigationEngine.state
 
     private val alertDismissed = MutableStateFlow(false)
     private val focusedMemberId = MutableStateFlow<String?>(null)
@@ -99,6 +103,25 @@ class LiveMapViewModel @Inject constructor(
     fun recenter() {
         focusedMemberId.value = null
         showOnlyMyRoute.value = false
+    }
+
+    fun startNavigation(trip: Trip, targetOverride: Place? = null) {
+        navigationEngine.startNavigation(trip, uiState.value.currentUserId, targetOverride)
+    }
+
+    fun stopNavigation() {
+        navigationEngine.stopNavigation()
+    }
+
+    fun toggleNavMute() {
+        navigationEngine.toggleMute()
+    }
+
+    fun toggleSimulation(trip: Trip) {
+        if (!navigationEngine.state.value.isNavigating) {
+            navigationEngine.startNavigation(trip, uiState.value.currentUserId)
+        }
+        navigationEngine.toggleSimulation()
     }
 
     fun pauseOrResume(trip: Trip) {

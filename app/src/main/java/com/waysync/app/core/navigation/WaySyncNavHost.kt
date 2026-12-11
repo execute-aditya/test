@@ -104,11 +104,14 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
         }
     }
 
+    val navSessionVm: NavSessionViewModel = hiltViewModel()
+    val globalNavState by navSessionVm.navigationEngine.state.collectAsStateWithLifecycle()
+
     Scaffold(
         containerColor = WaySyncColors.Background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (currentTab != null) {
+            if (currentTab != null && !(currentTab == WaySyncTab.MAP && globalNavState.isNavigating)) {
                 WaySyncBottomBar(
                     selectedTab = currentTab,
                     onTabSelected = ::selectTab,
@@ -400,6 +403,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                 composable<MapTab> {
                     val vm: LiveMapViewModel = hiltViewModel()
                     val uiState by vm.uiState.collectAsStateWithLifecycle()
+                    val navState by vm.navState.collectAsStateWithLifecycle()
                     LiveMapScreen(
                         uiState = uiState,
                         onBack = { selectTab(WaySyncTab.HOME) },
@@ -410,6 +414,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onOpenReceivedSos = { eid -> navController.navigate(ReceivedSos(eid)) },
                         onPauseOrResume = vm::pauseOrResume,
                         onEndTrip = { tid ->
+                            vm.stopNavigation()
                             vm.endTrip(tid) { navController.navigate(TripSummary(tid)) }
                         },
                         onDismissAlert = vm::dismissAlert,
@@ -417,6 +422,11 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onToggleLayers = vm::toggleLayers,
                         onRecenter = vm::recenter,
                         onStartNewTrip = { navController.navigate(NewTrip()) },
+                        navState = navState,
+                        onStartNavigation = { trip -> vm.startNavigation(trip) },
+                        onStopNavigation = vm::stopNavigation,
+                        onToggleNavMute = vm::toggleNavMute,
+                        onToggleSimulation = vm::toggleSimulation,
                     )
                 }
 
@@ -495,6 +505,12 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onAcknowledge = {
                             vm.acknowledgeSos(args.eventId) { navController.popBackStack() }
                         },
+                        onNavigateToMember = { target ->
+                            if (trip != null) {
+                                vm.navigateToMember(trip, target)
+                                selectTab(WaySyncTab.MAP)
+                            }
+                        },
                     )
                 }
 
@@ -552,3 +568,8 @@ private fun CollectAuthNavigation(
         }
     }
 }
+
+@dagger.hilt.android.lifecycle.HiltViewModel
+class NavSessionViewModel @javax.inject.Inject constructor(
+    val navigationEngine: TurnByTurnNavigationEngine,
+) : androidx.lifecycle.ViewModel()

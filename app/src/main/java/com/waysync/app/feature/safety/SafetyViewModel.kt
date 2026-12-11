@@ -7,8 +7,10 @@ import com.waysync.app.core.data.SafetyRepository
 import com.waysync.app.core.data.SettingsRepository
 import com.waysync.app.core.data.TripRepository
 import com.waysync.app.core.model.EmergencyContact
+import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.SosEvent
 import com.waysync.app.core.model.Trip
+import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +22,7 @@ class SafetyViewModel @Inject constructor(
     private val safetyRepo: SafetyRepository,
     private val tripRepo: TripRepository,
     private val settingsRepo: SettingsRepository,
+    private val navigationEngine: TurnByTurnNavigationEngine,
 ) : ViewModel() {
 
     val sosEvents: StateFlow<List<SosEvent>> = safetyRepo.sosEvents
@@ -46,5 +49,9 @@ class SafetyViewModel @Inject constructor(
             runCatching { safetyRepo.acknowledgeSos(eventId) }
                 .onSuccess { onDone() }
         }
+    }
+
+    fun navigateToMember(trip: Trip, target: Place) {
+        navigationEngine.startNavigation(trip, currentUserId, targetOverride = target)
     }
 }

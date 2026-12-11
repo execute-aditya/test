@@ -265,13 +265,13 @@ class TripWebSocketClient @Inject constructor(
 
     companion object {
         fun buildWsUrl(apiBaseUrl: String, tripId: String, token: String): String {
-            val base = apiBaseUrl.trimEnd('/')
+            val base = apiBaseUrl.trimEnd('/').removeSuffix("/v1")
             val wsBase = when {
                 base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
                 base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
                 else -> base
             }
-            return "$wsBase/ws?trip_id=$tripId&token=$token"
+            return "$wsBase/v1/ws?trip_id=$tripId&token=$token"
         }
 
         fun presenceFromTimestamp(serverTs: Instant?, now: Instant, sharing: Boolean): Presence {

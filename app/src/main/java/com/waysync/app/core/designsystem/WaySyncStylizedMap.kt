@@ -15,10 +15,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.GoogleMap
@@ -83,6 +86,9 @@ fun WaySyncStylizedMap(
     syncPoint: SyncPoint? = null,
     onSyncPointClick: ((SyncPoint) -> Unit)? = null,
     onDestinationClick: (() -> Unit)? = null,
+    isNavigating: Boolean = false,
+    userLocation: GeoPoint? = null,
+    userBearingDeg: Float = 0f,
 ) {
     val context = LocalContext.current
     val useGoogleMaps = BuildConfig.MAPS_API_KEY.isNotBlank() &&
@@ -100,6 +106,9 @@ fun WaySyncStylizedMap(
             syncPoint = syncPoint,
             onSyncPointClick = onSyncPointClick,
             onDestinationClick = onDestinationClick,
+            isNavigating = isNavigating,
+            userLocation = userLocation,
+            userBearingDeg = userBearingDeg,
         )
     } else {
         StylizedVectorMap(
@@ -111,6 +120,9 @@ fun WaySyncStylizedMap(
             syncPoint = syncPoint,
             onSyncPointClick = onSyncPointClick,
             onDestinationClick = onDestinationClick,
+            isNavigating = isNavigating,
+            userLocation = userLocation,
+            userBearingDeg = userBearingDeg,
         )
     }
 }
@@ -125,10 +137,24 @@ private fun LiveGoogleMapSurface(
     syncPoint: SyncPoint? = null,
     onSyncPointClick: ((SyncPoint) -> Unit)? = null,
     onDestinationClick: (() -> Unit)? = null,
+    isNavigating: Boolean = false,
+    userLocation: GeoPoint? = null,
+    userBearingDeg: Float = 0f,
 ) {
-    val initialCenter = members.firstOrNull { it.position != null }?.position ?: destination.location
+    val initialCenter = userLocation ?: members.firstOrNull { it.position != null }?.position ?: destination.location
     val cameraState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(LatLng(initialCenter.latitude, initialCenter.longitude), 11f)
+    }
+    LaunchedEffect(isNavigating, userLocation, userBearingDeg) {
+        if (isNavigating && userLocation != null) {
+            val cam = CameraPosition.Builder()
+                .target(LatLng(userLocation.latitude, userLocation.longitude))
+                .zoom(16.2f)
+                .tilt(45f)
+                .bearing(userBearingDeg)
+                .build()
+            runCatching { cameraState.animate(CameraUpdateFactory.newCameraPosition(cam), 500) }
+        }
     }
     val uiSettings = MapUiSettings(
         zoomControlsEnabled = false,
@@ -221,8 +247,25 @@ private fun StylizedVectorMap(
     syncPoint: SyncPoint? = null,
     onSyncPointClick: ((SyncPoint) -> Unit)? = null,
     onDestinationClick: (() -> Unit)? = null,
+    isNavigating: Boolean = false,
+    userLocation: GeoPoint? = null,
+    userBearingDeg: Float = 0f,
 ) {
+    val navTransform = if (isNavigating && userLocation != null) {
+        val pt = userLocation.project()
+        Modifier.graphicsLayer {
+            val dx = (195f - pt.x) * (size.width / 390f)
+            val dy = (422f - pt.y) * (size.height / 844f)
+            scaleX = 1.35f
+            scaleY = 1.35f
+            translationX = dx * 0.45f
+            translationY = dy * 0.45f
+        }
+    } else {
+        Modifier
+    }
     Box(modifier.fillMaxSize().clipToBounds().background(WaySyncColors.Land)) {
+        Box(Modifier.fillMaxSize().then(navTransform)) {
         Canvas(Modifier.matchParentSize()) {
             val sx = size.width / 390f
             val sy = size.height / 844f
@@ -304,6 +347,25 @@ private fun StylizedVectorMap(
                     )
                 }
             }
+        }
+        if (isNavigating && userLocation != null) {
+            Box(
+                modifier = Modifier
+                    .at(userLocation.project())
+                    .size(26.dp)
+                    .graphicsLayer { rotationZ = userBearingDeg }
+                    .background(WaySyncColors.Primary, CircleShape)
+                    .border(3.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(y = (-5).dp)
+                        .size(6.dp)
+                        .background(Color.White, CircleShape),
+                )
+            }
+        }
         }
     }
 }

@@ -19,13 +19,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.RoundaboutRight
 import androidx.compose.material.icons.rounded.Sos
+import androidx.compose.material.icons.rounded.Straight
+import androidx.compose.material.icons.rounded.TurnLeft
+import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,8 +47,10 @@ import com.waysync.app.core.model.SyncStatus
 import com.waysync.app.core.model.Trip
 import com.waysync.app.core.model.TripMember
 import com.waysync.app.core.model.TripStatus
+import com.waysync.app.core.navigation.NavigationUiState
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 
 @Composable
 fun LiveMapScreen(
@@ -61,6 +69,11 @@ fun LiveMapScreen(
     onRecenter: () -> Unit,
     onStartNewTrip: () -> Unit,
     modifier: Modifier = Modifier,
+    navState: NavigationUiState = NavigationUiState(),
+    onStartNavigation: (Trip) -> Unit = {},
+    onStopNavigation: () -> Unit = {},
+    onToggleNavMute: () -> Unit = {},
+    onToggleSimulation: (Trip) -> Unit = {},
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -144,6 +157,9 @@ fun LiveMapScreen(
             syncPoint = syncPoint,
             onSyncPointClick = { onOpenSyncPointStatus(trip.id) },
             onDestinationClick = { onOpenRouteOptions(trip.id) },
+            isNavigating = navState.isNavigating,
+            userLocation = navState.userLocation,
+            userBearingDeg = navState.userBearingDeg,
         )
 
         Column(
@@ -154,6 +170,13 @@ fun LiveMapScreen(
                 .padding(horizontal = WaySyncLayout.PageMargin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (navState.isNavigating) {
+                ActiveManeuverBanner(
+                    navState = navState,
+                    onToggleMute = onToggleNavMute,
+                    onToggleSimulation = { onToggleSimulation(trip) },
+                )
+            } else {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = CircleShape,
@@ -207,6 +230,13 @@ fun LiveMapScreen(
                                 onClick = {
                                     showMenu = false
                                     onOpenRouteOptions(trip.id)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (navState.isSimulating) "Stop simulation" else "Simulate route") },
+                                onClick = {
+                                    showMenu = false
+                                    onToggleSimulation(trip)
                                 },
                             )
                             DropdownMenuItem(
@@ -272,6 +302,7 @@ fun LiveMapScreen(
                         }
                     }
                 }
+            }
             }
 
             if (!hasLocationPermission) {
@@ -402,6 +433,18 @@ fun LiveMapScreen(
             }
         }
 
+        if (navState.isNavigating) {
+            ActiveNavigationBottomHud(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                navState = navState,
+                syncPoint = syncPoint,
+                currentUserId = uiState.currentUserId,
+                now = now,
+                onOpenSyncPointStatus = { onOpenSyncPointStatus(trip.id) },
+                onOpenSendSos = { onOpenSendSos(trip.id) },
+                onExit = onStopNavigation,
+            )
+        } else {
         Surface(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             shape = WaySyncLayout.SheetShape,
@@ -529,11 +572,7 @@ fun LiveMapScreen(
                         text = "Navigate",
                         icon = Icons.Rounded.Navigation,
                         modifier = Modifier.weight(1f),
-                        onClick = {
-                            val dest = trip.destination.location
-                            val myMode = me?.mode ?: TravelMode.MOTORCYCLE
-                            launchExternalNavigation(context, dest.latitude, dest.longitude, myMode)
-                        },
+                        onClick = { onStartNavigation(trip) },
                     )
                     Surface(
                         modifier = Modifier.size(48.dp),
@@ -548,5 +587,206 @@ fun LiveMapScreen(
                 }
             }
         }
+        }
     }
+}
+
+@Composable
+private fun ActiveManeuverBanner(
+    navState: NavigationUiState,
+    onToggleMute: () -> Unit,
+    onToggleSimulation: () -> Unit,
+) {
+    val step = navState.currentStep
+    val nextStep = navState.nextStep
+    val icon = when (step?.maneuver?.uppercase()) {
+        "TURN_LEFT", "TURN_SHARP_LEFT", "KEEP_LEFT" -> Icons.Rounded.TurnLeft
+        "TURN_RIGHT", "TURN_SHARP_RIGHT", "KEEP_RIGHT" -> Icons.Rounded.TurnRight
+        "ROUNDABOUT" -> Icons.Rounded.RoundaboutRight
+        "ARRIVE" -> Icons.Rounded.Flag
+        "DEPART" -> Icons.Rounded.Navigation
+        else -> Icons.Rounded.Straight
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = if (nextStep != null) {
+                androidx.compose.foundation.shape.RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            } else {
+                MaterialTheme.shapes.large
+            },
+            color = WaySyncColors.Primary,
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(42.dp).background(Color.White.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = formatNavDistance(navState.distanceToNextTurnMeters),
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = if (navState.isOffRoute) "Recalculating route…" else (step?.instruction ?: "Follow route"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.95f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onToggleMute) {
+                    Icon(
+                        imageVector = if (navState.isVoiceMuted) {
+                            Icons.AutoMirrored.Rounded.VolumeOff
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        },
+                        contentDescription = if (navState.isVoiceMuted) "Unmute voice" else "Mute voice",
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
+        if (nextStep != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleSimulation),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
+                color = Color(0xFF0A5E66),
+                shadowElevation = 3.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Then: ${nextStep.instruction}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (navState.isSimulating) {
+                        Text(
+                            text = "SIM",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WaySyncColors.Sync,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveNavigationBottomHud(
+    modifier: Modifier = Modifier,
+    navState: NavigationUiState,
+    syncPoint: com.waysync.app.core.model.SyncPoint?,
+    currentUserId: String,
+    now: Instant,
+    onOpenSyncPointStatus: () -> Unit,
+    onOpenSendSos: () -> Unit,
+    onExit: () -> Unit,
+) {
+    val mins = (navState.remainingDurationSeconds / 60).coerceAtLeast(1)
+    val etaText = if (mins >= 60) "${mins / 60} hr ${mins % 60} min" else "$mins min"
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = WaySyncLayout.SheetShape,
+        color = WaySyncColors.Surface,
+        border = BorderStroke(1.dp, WaySyncColors.Border),
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = WaySyncLayout.PageMargin, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = etaText,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = WaySyncColors.Primary,
+                    )
+                    Text(
+                        text = "${formatNavDistance(navState.remainingDistanceMeters)} • Arrive ${navState.estimatedArrivalText}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = WaySyncColors.SecondaryText,
+                    )
+                }
+                if (syncPoint != null) {
+                    val syncMins = syncPoint.arrivals[currentUserId]?.eta?.let {
+                        Duration.between(now, it).toMinutes().toInt().coerceAtLeast(1)
+                    } ?: 12
+                    Surface(
+                        shape = CircleShape,
+                        color = WaySyncColors.Sync.copy(alpha = 0.14f),
+                        onClick = onOpenSyncPointStatus,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(14.dp), tint = WaySyncColors.Sync)
+                            Text(
+                                text = "$syncMins min",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = WaySyncColors.Text,
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WaySyncSecondaryButton(
+                    text = "Exit",
+                    modifier = Modifier.weight(1f),
+                    onClick = onExit,
+                )
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = CircleShape,
+                    color = WaySyncColors.Alert,
+                    onClick = onOpenSendSos,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Sos, contentDescription = "Send SOS alert", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatNavDistance(meters: Int): String = if (meters >= 1000) {
+    String.format(Locale.US, "%.1f km", meters / 1000.0)
+} else {
+    "${meters.coerceAtLeast(10)} m"
 }

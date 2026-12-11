@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
@@ -6,6 +6,19 @@ from typing import Protocol
 class GeoCoord:
     lat: float
     lng: float
+
+
+@dataclass(frozen=True)
+class RouteStep:
+    step_index: int
+    instruction: str
+    maneuver: str
+    distance_m: int
+    duration_s: int
+    start_lat: float
+    start_lng: float
+    end_lat: float
+    end_lng: float
 
 
 @dataclass(frozen=True)
@@ -19,6 +32,7 @@ class RouteCandidate:
     duration_s: int
     has_tolls: bool = False
     note: str | None = None
+    steps: list[RouteStep] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -63,3 +77,30 @@ def encode_polyline(points: list[GeoCoord]) -> str:
         prev_lat = lat_e5
         prev_lng = lng_e5
     return "".join(result)
+
+
+def decode_polyline(encoded: str) -> list[GeoCoord]:
+    """Decode Google Encoded Polyline Algorithm Format into GeoCoords."""
+    coords: list[GeoCoord] = []
+    index = 0
+    lat = 0
+    lng = 0
+    length = len(encoded)
+    while index < length:
+        for is_lng in (False, True):
+            shift = 0
+            result = 0
+            while index < length:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            delta = ~(result >> 1) if (result & 1) else (result >> 1)
+            if is_lng:
+                lng += delta
+            else:
+                lat += delta
+        coords.append(GeoCoord(lat=lat / 1e5, lng=lng / 1e5))
+    return coords

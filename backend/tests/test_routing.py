@@ -57,12 +57,19 @@ async def test_route_options_modes_tolls_cache_and_selection(client: AsyncClient
     ).json()
     assert len(car_routes) == 3
     assert any(r["has_tolls"] for r in car_routes)
+    for route in car_routes:
+        steps = route["steps"]
+        assert len(steps) >= 3
+        assert steps[0]["maneuver"] == "DEPART"
+        assert steps[-1]["maneuver"] == "ARRIVE"
+        assert all(s["distance_m"] > 0 and s["instruction"] for s in steps)
 
-    # Cached response should return the exact same route IDs on repeat call
+    # Cached response should return the exact same route IDs and steps on repeat call
     car_routes_cached = (
         await client.get(f"/v1/trips/{trip_id}/route-options?mode=CAR&avoid_tolls=false", headers=headers)
     ).json()
     assert [r["id"] for r in car_routes] == [r["id"] for r in car_routes_cached]
+    assert car_routes_cached[0]["steps"] == car_routes[0]["steps"]
 
     no_toll_routes = (
         await client.get(f"/v1/trips/{trip_id}/route-options?mode=CAR&avoid_tolls=true", headers=headers)

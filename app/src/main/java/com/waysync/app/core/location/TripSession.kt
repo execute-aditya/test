@@ -18,6 +18,7 @@ data class TripSessionState(
     val lastPoint: GeoPoint? = null,
     val lastUpdatedAt: Instant? = null,
     val lastSpeedKmh: Int? = null,
+    val lastBearingDeg: Float? = null,
 )
 
 @Singleton
@@ -36,12 +37,13 @@ class TripSession @Inject constructor() {
         }
     }
 
-    fun updateLocation(point: GeoPoint, speedKmh: Int?, updatedAt: Instant) {
+    fun updateLocation(point: GeoPoint, speedKmh: Int?, updatedAt: Instant, bearingDeg: Float? = null) {
         _state.update {
             it.copy(
                 lastPoint = point,
                 lastSpeedKmh = speedKmh,
                 lastUpdatedAt = updatedAt,
+                lastBearingDeg = bearingDeg ?: it.lastBearingDeg,
             )
         }
     }

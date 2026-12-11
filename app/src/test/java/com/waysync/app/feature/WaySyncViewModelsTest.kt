@@ -2,6 +2,10 @@ package com.waysync.app.feature
 
 import com.waysync.app.core.data.FakeWaySyncRepository
 import com.waysync.app.core.location.TripSession
+import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
+import com.waysync.app.core.navigation.VoicePromptSpeaker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import com.waysync.app.core.model.BatteryMode
 import com.waysync.app.core.model.SosStatus
 import com.waysync.app.core.model.TravelMode
@@ -86,9 +90,21 @@ class WaySyncViewModelsTest {
     @Test
     fun tripsLiveMapSafetyAndProfileFlowsWorkEndToEnd() = runTest(dispatcher) {
         val repo = FakeWaySyncRepository()
+        val tripSession = TripSession()
+        val navScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val navEngine = TurnByTurnNavigationEngine(
+            tripSession = tripSession,
+            tripRepo = repo,
+            speaker = object : VoicePromptSpeaker {
+                override fun speak(text: String) {}
+                override fun stop() {}
+                override fun shutdown() {}
+            },
+            scope = navScope,
+        )
         val tripsVm = TripsViewModel(repo, repo, repo)
-        val mapVm = LiveMapViewModel(repo, repo, repo, TripSession())
-        val safetyVm = SafetyViewModel(repo, repo, repo, repo)
+        val mapVm = LiveMapViewModel(repo, repo, repo, tripSession, navEngine)
+        val safetyVm = SafetyViewModel(repo, repo, repo, repo, navEngine)
         val profileVm = ProfileViewModel(repo, repo, repo, repo)
 
         val mapJob = launch { mapVm.uiState.collect() }

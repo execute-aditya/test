@@ -3,8 +3,10 @@ package com.waysync.app.feature.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.waysync.app.core.data.AuthRepository
+import com.waysync.app.core.data.NetworkAuthRepository
 import com.waysync.app.core.data.SessionStorage
 import com.waysync.app.core.data.SettingsRepository
+import com.waysync.app.core.network.TokenStorage
 import com.waysync.app.core.model.AvatarTone
 import com.waysync.app.core.model.EmergencyContact
 import com.waysync.app.core.model.TravelMode
@@ -42,6 +44,7 @@ class AuthViewModel @Inject constructor(
     private val auth: AuthRepository,
     private val settings: SettingsRepository,
     private val sessionStorage: SessionStorage,
+    private val tokenStorage: TokenStorage,
 ) : ViewModel() {
     private val state = MutableStateFlow(AuthUiState())
     val uiState = state.asStateFlow()
@@ -51,6 +54,10 @@ class AuthViewModel @Inject constructor(
 
     fun startupDestination(): StartupDestination {
         val session = sessionStorage.state.value
+        if (session.isSignedIn && auth is NetworkAuthRepository && tokenStorage.accessToken().isNullOrBlank()) {
+            sessionStorage.setSignedIn(false)
+            return StartupDestination.SIGN_IN
+        }
         return when {
             session.isSignedIn -> StartupDestination.HOME
             session.hasCompletedOnboarding -> StartupDestination.SIGN_IN
@@ -83,7 +90,11 @@ class AuthViewModel @Inject constructor(
     private fun requestCode(resend: Boolean) {
         countdown?.cancel()
         countdown = viewModelScope.launch {
-            auth.requestOtp(state.value.formattedPhone)
+            runCatching { auth.requestOtp(state.value.formattedPhone) }
+                .onFailure {
+                    state.update { it.copy(error = AuthError.PHONE) }
+                    return@launch
+                }
             state.update { it.copy(code = if (resend) "" else "4271", secondsLeft = 24, error = null) }
             if (!resend) steps.send(AuthStep.OTP)
             repeat(24) {

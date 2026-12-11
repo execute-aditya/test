@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.waysync.app.core.designsystem.*
+import com.waysync.app.core.model.GeoPoint
+import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.SosEvent
 import com.waysync.app.core.model.Trip
 import com.waysync.app.feature.map.distanceKmTo
@@ -40,6 +42,7 @@ fun ReceivedSosScreen(
     trip: Trip?,
     currentUserId: String,
     onAcknowledge: () -> Unit,
+    onNavigateToMember: ((Place) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sender = trip?.members?.firstOrNull { it.user.id == event?.userId }?.user
@@ -174,9 +177,7 @@ fun ReceivedSosScreen(
                     onClick = {
                         val lat = senderPos?.latitude ?: 18.738
                         val lng = senderPos?.longitude ?: 73.298
-                        val myMode = trip?.members?.firstOrNull { it.user.id == currentUserId }?.mode
-                            ?: com.waysync.app.core.model.TravelMode.MOTORCYCLE
-                        launchExternalNavigation(context, lat, lng, myMode)
+                        onNavigateToMember?.invoke(Place(senderName, GeoPoint(lat, lng)))
                     },
                 )
                 Row(

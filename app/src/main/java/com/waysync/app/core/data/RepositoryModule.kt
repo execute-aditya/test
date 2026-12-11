@@ -63,11 +63,13 @@ abstract class RepositoryModule {
             api: WaySyncApi,
             tokenStorage: TokenStorage,
             fallback: FakeWaySyncRepository,
+            authRepository: NetworkAuthRepository,
         ) = NetworkGroupRepository(
             api = api,
             tokenStorage = tokenStorage,
             fallback = fallback,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            userFlow = authRepository.currentUser,
         )
 
         @Provides
@@ -78,6 +80,7 @@ abstract class RepositoryModule {
             tokenStorage: TokenStorage,
             wsClient: TripWebSocketClient,
             fallback: FakeWaySyncRepository,
+            authRepository: NetworkAuthRepository,
         ) = NetworkTripRepository(
             context = context,
             api = api,
@@ -85,6 +88,7 @@ abstract class RepositoryModule {
             wsClient = wsClient,
             fallback = fallback,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            userFlow = authRepository.currentUser,
         )
 
         @Provides

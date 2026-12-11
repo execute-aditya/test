@@ -47,6 +47,9 @@ class SamplingPolicyAndWsTest {
         val url = TripWebSocketClient.buildWsUrl("http://10.0.2.2:8000/v1/", "trip-1", "jwt-abc")
         assertEquals("ws://10.0.2.2:8000/v1/ws?trip_id=trip-1&token=jwt-abc", url)
 
+        val wssUrl = TripWebSocketClient.buildWsUrl("https://waysync-api.onrender.com/v1/", "trip-2", "jwt-xyz")
+        assertEquals("wss://waysync-api.onrender.com/v1/ws?trip_id=trip-2&token=jwt-xyz", wssUrl)
+
         val now = Instant.parse("2026-12-11T06:00:00Z")
         assertEquals(Presence.LIVE, TripWebSocketClient.presenceFromTimestamp(now.minusSeconds(5), now, true))
         assertEquals(Presence.STALE, TripWebSocketClient.presenceFromTimestamp(now.minusSeconds(30), now, true))

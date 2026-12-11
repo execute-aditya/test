@@ -8,7 +8,7 @@ from app.models.tables import Route, Trip, TripMember, User
 from app.modules.routing.cache import route_cache
 from app.modules.routing.provider import GeoCoord
 from app.modules.routing.providers import build_routing_provider
-from app.modules.routing.schemas import RouteOptionResponse, SelectRouteRequest
+from app.modules.routing.schemas import RouteOptionResponse, RouteStepResponse, SelectRouteRequest
 from app.modules.trips.router import _get_trip_and_check_member, _load_trip_response
 from app.modules.trips.schemas import TripResponse
 
@@ -63,6 +63,20 @@ async def get_route_options(
             duration_s=c.duration_s,
             has_tolls=c.has_tolls,
             note=c.note,
+            steps=[
+                RouteStepResponse(
+                    step_index=s.step_index,
+                    instruction=s.instruction,
+                    maneuver=s.maneuver,
+                    distance_m=s.distance_m,
+                    duration_s=s.duration_s,
+                    start_lat=s.start_lat,
+                    start_lng=s.start_lng,
+                    end_lat=s.end_lat,
+                    end_lng=s.end_lng,
+                )
+                for s in c.steps
+            ],
         )
         for c in cached
     ]

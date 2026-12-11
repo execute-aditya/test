@@ -7,6 +7,7 @@ import com.waysync.app.core.model.GroupMember
 import com.waysync.app.core.model.GroupRole
 import com.waysync.app.core.model.Place
 import com.waysync.app.core.model.RouteOption
+import com.waysync.app.core.model.RouteStep
 import com.waysync.app.core.model.SharingState
 import com.waysync.app.core.model.SosEvent
 import com.waysync.app.core.model.SosStatus
@@ -95,6 +96,16 @@ internal fun TripDto.toDomain(origin: Place = Place("Panvel", GeoPoint(18.990, 7
     )
 }
 
+internal fun RouteStepDto.toDomain(): RouteStep = RouteStep(
+    stepIndex = stepIndex,
+    instruction = instruction,
+    maneuver = maneuver,
+    distanceMeters = distanceM,
+    durationSeconds = durationS,
+    startLocation = GeoPoint(startLat, startLng),
+    endLocation = GeoPoint(endLat, endLng),
+)
+
 internal fun RouteOptionDto.toDomain(): RouteOption {
     val travelMode = runCatching { TravelMode.valueOf(mode.uppercase()) }.getOrDefault(TravelMode.MOTORCYCLE)
     return RouteOption(
@@ -107,6 +118,7 @@ internal fun RouteOptionDto.toDomain(): RouteOption {
         durationSeconds = durationS,
         polyline = decodePolyline(polyline),
         hasTolls = hasTolls,
+        steps = steps.map { it.toDomain() },
     )
 }
 

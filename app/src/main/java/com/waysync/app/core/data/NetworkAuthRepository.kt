@@ -34,6 +34,10 @@ class NetworkAuthRepository(
     private fun initialUser(): User? {
         val saved = sessionStorage.state.value
         if (!saved.isSignedIn) return null
+        if (tokenStorage.accessToken().isNullOrBlank()) {
+            sessionStorage.setSignedIn(false)
+            return null
+        }
         val name = saved.name.ifBlank { "Aditya" }
         return User(
             id = "aditya",
@@ -46,11 +50,7 @@ class NetworkAuthRepository(
     }
 
     override suspend fun requestOtp(phone: String) {
-        try {
-            authApi.requestOtp(OtpRequestDto(phone))
-        } catch (_: IOException) {
-            fallback.requestOtp(phone)
-        }
+        authApi.requestOtp(OtpRequestDto(phone))
     }
 
     override suspend fun verifyOtp(phone: String, code: String): Boolean {
@@ -60,10 +60,6 @@ class NetworkAuthRepository(
             val domain = response.user.toDomain()
             applySignedInUser(domain)
             true
-        } catch (_: IOException) {
-            val ok = fallback.verifyOtp(phone, code)
-            if (ok) user.value = fallback.currentUser.value
-            ok
         } catch (_: Exception) {
             false
         }
@@ -81,23 +77,14 @@ class NetworkAuthRepository(
     }
 
     override suspend fun updateProfile(name: String, defaultMode: TravelMode, avatarTone: AvatarTone?) {
-        try {
-            if (tokenStorage.accessToken() != null) {
-                val updated = api.updateMe(
-                    UpdateProfileRequestDto(
-                        name = name.trim(),
-                        defaultMode = defaultMode.name,
-                        avatarTone = avatarTone?.name,
-                    ),
-                ).toDomain()
-                applySignedInUser(updated)
-                return
-            }
-        } catch (_: IOException) {
-            // Fall through to local repository when dev backend is offline.
-        }
-        fallback.updateProfile(name, defaultMode, avatarTone)
-        user.value = fallback.currentUser.value
+        val updated = api.updateMe(
+            UpdateProfileRequestDto(
+                name = name.trim(),
+                defaultMode = defaultMode.name,
+                avatarTone = avatarTone?.name,
+            ),
+        ).toDomain()
+        applySignedInUser(updated)
     }
 
     override suspend fun signOut() {

@@ -1,5 +1,6 @@
 package com.waysync.app.core.location
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,12 +9,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -47,8 +50,9 @@ class LocationTrackingService : Service() {
             val nowMillis = System.currentTimeMillis()
             val speedMps = if (loc.hasSpeed()) loc.speed else 0f
             val speedKmh = (speedMps * 3.6f).toInt().coerceAtLeast(0)
+            val bearingDeg = if (loc.hasBearing()) loc.bearing else null
 
-            tripSession.updateLocation(point, speedKmh, Instant.ofEpochMilli(nowMillis))
+            tripSession.updateLocation(point, speedKmh, Instant.ofEpochMilli(nowMillis), bearingDeg)
 
             if (SamplingPolicy.shouldSend(lastSentPoint, lastSentAtMillis, point, nowMillis)) {
                 lastSentPoint = point
@@ -82,24 +86,32 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureChannel()
+        val tripName = intent?.getStringExtra(EXTRA_TRIP_NAME).orEmpty().ifBlank { "Active trip" }
+        try {
+            startForegroundCompat(buildNotification(tripName))
+        } catch (_: SecurityException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (intent?.action == ACTION_STOP) {
             stopTracking()
             return START_NOT_STICKY
         }
 
         val tripId = intent?.getStringExtra(EXTRA_TRIP_ID).orEmpty()
-        val tripName = intent?.getStringExtra(EXTRA_TRIP_NAME).orEmpty().ifBlank { "Active trip" }
         val modeName = intent?.getStringExtra(EXTRA_MODE).orEmpty()
         val mode = runCatching { TravelMode.valueOf(modeName) }.getOrDefault(TravelMode.MOTORCYCLE)
 
         if (tripId.isBlank()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         tripSession.start(tripId, tripName, mode)
         webSocketClient.connect(tripId)
-        startForegroundCompat(buildNotification(tripName))
 
         currentConfig = SamplingPolicy.configFor(mode, speedMps = 5f, batteryPercent = batteryPercent())
         requestLocationUpdates(currentConfig)
@@ -197,13 +209,20 @@ class LocationTrackingService : Service() {
         const val EXTRA_TRIP_NAME = "extra_trip_name"
         const val EXTRA_MODE = "extra_mode"
 
+        fun hasLocationPermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+
         fun start(context: Context, tripId: String, tripName: String, mode: TravelMode) {
+            if (!hasLocationPermission(context)) return
             val intent = Intent(context, LocationTrackingService::class.java).apply {
                 putExtra(EXTRA_TRIP_ID, tripId)
                 putExtra(EXTRA_TRIP_NAME, tripName)
                 putExtra(EXTRA_MODE, mode.name)
             }
-            context.startForegroundService(intent)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
