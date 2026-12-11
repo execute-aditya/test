@@ -81,6 +81,7 @@ sealed interface TripWsEvent {
         val lat: Double?,
         val lng: Double?,
         val distanceMeters: Double?,
+        val responders: List<String> = emptyList(),
     ) : TripWsEvent
 }
 
@@ -246,6 +247,9 @@ class TripWebSocketClient @Inject constructor(
                     ?: obj["responder_id"]?.jsonPrimitive?.content.orEmpty()
                 val userName = obj["user_name"]?.jsonPrimitive?.content
                     ?: obj["responder_name"]?.jsonPrimitive?.content
+                val responders = obj["responders"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+                    .orEmpty()
                 TripWsEvent.Alert(
                     tripId = tripId,
                     alertKind = kind,
@@ -255,6 +259,7 @@ class TripWebSocketClient @Inject constructor(
                     lat = obj["lat"]?.jsonPrimitive?.doubleOrNull,
                     lng = obj["lng"]?.jsonPrimitive?.doubleOrNull,
                     distanceMeters = obj["distance_m"]?.jsonPrimitive?.doubleOrNull,
+                    responders = responders,
                 )
             }
             else -> null

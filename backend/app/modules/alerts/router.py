@@ -51,23 +51,28 @@ async def get_active_sos(
         await db.scalars(
             select(TripEvent)
             .where(TripEvent.trip_id == trip_id, TripEvent.type == "sos_acknowledged")
-            .order_by(TripEvent.created_at.desc())
+            .order_by(TripEvent.created_at.asc())
         )
     ).all()
-    ack_by_event: dict[str, tuple[str | None, str | None]] = {}
+    responders_by_event: dict[str, list[str]] = {}
+    last_ack_by_event: dict[str, str | None] = {}
     for te in ack_events:
-        eid = (te.payload or {}).get("event_id")
-        if eid and eid not in ack_by_event:
-            ack_by_event[eid] = (
-                (te.payload or {}).get("responder_id"),
-                (te.payload or {}).get("responder_name"),
-            )
+        payload = te.payload or {}
+        eid = payload.get("event_id")
+        if not eid:
+            continue
+        r_name = (payload.get("responder_name") or "").strip()
+        r_list = responders_by_event.setdefault(eid, [])
+        if r_name and r_name not in r_list:
+            r_list.append(r_name)
+        last_ack_by_event[eid] = payload.get("responder_id")
     out: list[SosEventResponse] = []
     for event in rows:
         resp = SosEventResponse.model_validate(event)
-        ack = ack_by_event.get(event.id)
-        if ack:
-            resp.acknowledged_by, resp.responder_name = ack
+        r_list = responders_by_event.get(event.id, [])
+        resp.responders = r_list
+        resp.acknowledged_by = last_ack_by_event.get(event.id)
+        resp.responder_name = r_list[-1] if r_list else None
         out.append(resp)
     return out
 
@@ -141,18 +146,42 @@ async def acknowledge_sos(
     await _get_trip_and_check_member(db, event.trip_id, current_user.id)
     if event.status != "RESOLVED":
         event.status = "ACKNOWLEDGED"
-    db.add(
-        TripEvent(
-            trip_id=event.trip_id,
-            user_id=current_user.id,
-            type="sos_acknowledged",
-            payload={
-                "event_id": event.id,
-                "responder_id": current_user.id,
-                "responder_name": current_user.name,
-            },
+
+    existing_acks = (
+        await db.scalars(
+            select(TripEvent)
+            .where(TripEvent.trip_id == event.trip_id, TripEvent.type == "sos_acknowledged")
+            .order_by(TripEvent.created_at.asc())
         )
-    )
+    ).all()
+    responders: list[str] = []
+    already_acked = False
+    for te in existing_acks:
+        payload = te.payload or {}
+        if payload.get("event_id") != event.id:
+            continue
+        if payload.get("responder_id") == current_user.id:
+            already_acked = True
+        r_name = (payload.get("responder_name") or "").strip()
+        if r_name and r_name not in responders:
+            responders.append(r_name)
+
+    if not already_acked:
+        db.add(
+            TripEvent(
+                trip_id=event.trip_id,
+                user_id=current_user.id,
+                type="sos_acknowledged",
+                payload={
+                    "event_id": event.id,
+                    "responder_id": current_user.id,
+                    "responder_name": current_user.name,
+                },
+            )
+        )
+        if current_user.name.strip() and current_user.name.strip() not in responders:
+            responders.append(current_user.name.strip())
+
     await db.commit()
     await db.refresh(event)
 
@@ -166,12 +195,14 @@ async def acknowledge_sos(
             "trip_id": event.trip_id,
             "responder_id": current_user.id,
             "responder_name": current_user.name,
+            "responders": responders,
         },
         settings,
     )
     resp = SosEventResponse.model_validate(event)
     resp.acknowledged_by = current_user.id
     resp.responder_name = current_user.name
+    resp.responders = responders
     return resp
 
 

@@ -10,10 +10,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
 import retrofit2.Call
 
 class NetworkRepositoriesTest {
+    @get:Rule
+    val timeoutRule: Timeout = Timeout(15, TimeUnit.SECONDS)
 
     private class FakeAuthApi : AuthApi {
         var lastRequestedPhone: String? = null

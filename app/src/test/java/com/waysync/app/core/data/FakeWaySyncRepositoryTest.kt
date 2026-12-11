@@ -11,9 +11,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
 
 class FakeWaySyncRepositoryTest {
+    @get:Rule
+    val timeoutRule: Timeout = Timeout(15, TimeUnit.SECONDS)
     private var now = Instant.parse("2026-12-11T06:11:00Z")
     private val clock = object : Clock() {
         override fun getZone() = ZoneOffset.UTC

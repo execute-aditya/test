@@ -83,7 +83,7 @@ fun NewTripScreen(
 
     if (mapPickTarget != null) {
         val target = mapPickTarget!!
-        val seedCenter = uiState.originLocation ?: uiState.destinationLocation ?: GeoPoint(19.076, 72.877)
+        val seedCenter = uiState.originLocation ?: uiState.destinationLocation ?: GeoPoint(0.0, 0.0)
         Dialog(
             onDismissRequest = { mapPickTarget = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -295,6 +295,24 @@ fun NewTripScreen(
                         colors = waySyncFieldColors(),
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
+                    val waitingForGps = uiState.originName == "Current Location" && uiState.originLocation == null
+                    if (waitingForGps && !uiState.isAcquiringGps) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Turn on Location / grant permission or pick origin",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WaySyncColors.Alert,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onUseCurrentOrigin) {
+                                Text("Retry GPS")
+                            }
+                        }
+                    }
                     if (uiState.originSuggestions.isNotEmpty()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -497,8 +515,10 @@ fun NewTripScreen(
                         .fillMaxWidth()
                         .padding(horizontal = WaySyncLayout.PageMargin, vertical = 12.dp),
                 ) {
+                    val waitingForGps = uiState.originName == "Current Location" && uiState.originLocation == null
                     WaySyncPrimaryButton(
-                        text = "See route options",
+                        text = if (waitingForGps) "Acquiring GPS lock..." else "See route options",
+                        enabled = !waitingForGps,
                         onClick = onSeeRouteOptions,
                     )
                 }

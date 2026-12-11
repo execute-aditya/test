@@ -75,6 +75,33 @@ fun SosSentScreen(
 
                 Spacer(Modifier.height(24.dp))
 
+                val responderBanner = com.waysync.app.core.model.formatSosRespondersBanner(
+                    event?.responders?.takeIf { it.isNotEmpty() }
+                        ?: listOfNotNull(event?.responderName),
+                )
+                if (responderBanner != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = WaySyncColors.PrimaryTint,
+                        border = BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.4f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(8.dp).background(WaySyncColors.Positive, CircleShape))
+                            Text(
+                                text = responderBanner,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                color = WaySyncColors.Primary,
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,

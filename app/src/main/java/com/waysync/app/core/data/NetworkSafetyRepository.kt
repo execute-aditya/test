@@ -62,8 +62,20 @@ class NetworkSafetyRepository(
     internal fun mergeAlert(event: SosEvent) {
         events.update { list ->
             val prior = list.find { it.id == event.id }
-            if (prior != null && prior.status.ordinal > event.status.ordinal) list
-            else (list.filterNot { it.id == event.id } + event).sortedByDescending { it.createdAt }
+            if (prior != null && prior.status.ordinal > event.status.ordinal) {
+                val merged = (prior.responders + event.responders).distinct()
+                if (merged == prior.responders) list
+                else list.map { if (it.id == prior.id) prior.copy(responders = merged) else it }
+            } else {
+                val merged = if (prior != null) {
+                    event.copy(
+                        responders = event.responders.ifEmpty { prior.responders },
+                        responderName = event.responderName ?: prior.responderName,
+                        acknowledgedBy = event.acknowledgedBy ?: prior.acknowledgedBy,
+                    )
+                } else event
+                (list.filterNot { it.id == event.id } + merged).sortedByDescending { it.createdAt }
+            }
         }
     }
 
@@ -72,8 +84,7 @@ class NetworkSafetyRepository(
         val point = tripSession.state.value.takeIf { it.activeTripId == tripId }?.lastPoint
             ?: trip?.members?.firstOrNull { it.position != null }?.position
             ?: trip?.origin?.location
-            ?: GeoPoint(18.990, 73.110)
-        val body = SosTriggerRequestDto(point.latitude, point.longitude)
+        val body = SosTriggerRequestDto(point?.latitude, point?.longitude)
         return api.triggerSos(tripId, body).toDomain().also(::mergeAlert)
     }
 
@@ -122,10 +133,16 @@ class NetworkSafetyRepository(
                 events.update { list ->
                     list.map {
                         if (it.id == id && it.status != SosStatus.RESOLVED) {
+                            val mergedResponders = if (alert.responders.isNotEmpty()) {
+                                (it.responders + alert.responders).distinct()
+                            } else {
+                                (it.responders + listOfNotNull(alert.userName?.takeIf(String::isNotBlank))).distinct()
+                            }
                             it.copy(
                                 status = SosStatus.ACKNOWLEDGED,
                                 acknowledgedBy = alert.userId.ifBlank { it.acknowledgedBy },
-                                responderName = alert.userName ?: it.responderName,
+                                responderName = alert.userName ?: mergedResponders.lastOrNull() ?: it.responderName,
+                                responders = mergedResponders,
                             )
                         } else it
                     }

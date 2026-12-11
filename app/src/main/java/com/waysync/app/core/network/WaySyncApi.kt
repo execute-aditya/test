@@ -254,6 +254,7 @@ data class SosEventDto(
     val status: String = "SENT",
     @SerialName("acknowledged_by") val acknowledgedBy: String? = null,
     @SerialName("responder_name") val responderName: String? = null,
+    val responders: List<String> = emptyList(),
     @SerialName("created_at") val createdAt: String,
     @SerialName("resolved_at") val resolvedAt: String? = null,
 )

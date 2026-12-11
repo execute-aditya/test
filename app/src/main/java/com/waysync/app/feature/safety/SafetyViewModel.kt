@@ -16,8 +16,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import retrofit2.HttpException
@@ -30,10 +34,23 @@ class SafetyViewModel @Inject constructor(
     private val settingsRepo: SettingsRepository,
     private val navigationEngine: TurnByTurnNavigationEngine,
 ) : ViewModel() {
+    private var pollingScopeOverride: CoroutineScope? = null
+
+    constructor(
+        auth: AuthRepository,
+        safetyRepo: SafetyRepository,
+        tripRepo: TripRepository,
+        settingsRepo: SettingsRepository,
+        navigationEngine: TurnByTurnNavigationEngine,
+        pollingScope: CoroutineScope,
+    ) : this(auth, safetyRepo, tripRepo, settingsRepo, navigationEngine) {
+        pollingScopeOverride = pollingScope
+    }
 
     val error = MutableStateFlow<String?>(null)
     val activeSentSosEventId = MutableStateFlow<String?>(null)
     val isResolvingSos = MutableStateFlow(false)
+    private var sosAckPollJob: Job? = null
     val sosEvents: StateFlow<List<SosEvent>> = safetyRepo.sosEvents
     val trips: StateFlow<List<Trip>> = tripRepo.trips
     val currentUserId: String get() = auth.currentUser.value?.id.orEmpty()
@@ -51,6 +68,7 @@ class SafetyViewModel @Inject constructor(
                 }
                 val sent = safetyRepo.sendSos(tripId)
                 activeSentSosEventId.value = sent.id
+                startSentSosPolling(tripId, sent.id)
                 onSent(sent.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -77,6 +95,7 @@ class SafetyViewModel @Inject constructor(
                 safetyRepo.resolveSos(targetId)
                 if (activeSentSosEventId.value == targetId) {
                     activeSentSosEventId.value = null
+                    sosAckPollJob?.cancel()
                 }
                 onResolved()
             } catch (cancelled: CancellationException) {
@@ -91,6 +110,23 @@ class SafetyViewModel @Inject constructor(
                 isResolvingSos.value = false
             }
         }
+    }
+
+    private fun startSentSosPolling(tripId: String, eventId: String) {
+        sosAckPollJob?.cancel()
+        val scope = pollingScopeOverride ?: viewModelScope
+        sosAckPollJob = scope.launch {
+            while (isActive && activeSentSosEventId.value == eventId) {
+                delay(3_000L)
+                if (activeSentSosEventId.value != eventId) break
+                runCatching { safetyRepo.refreshAlerts(tripId) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        sosAckPollJob?.cancel()
+        super.onCleared()
     }
 
     private fun formatHttpError(http: HttpException, prefix: String): String {

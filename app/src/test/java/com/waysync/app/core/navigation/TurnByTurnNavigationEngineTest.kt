@@ -24,9 +24,14 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
 
 class TurnByTurnNavigationEngineTest {
+    @get:Rule
+    val timeoutRule: Timeout = Timeout(15, TimeUnit.SECONDS)
 
     private class RecordingSpeaker : VoicePromptSpeaker {
         val spoken = mutableListOf<String>()

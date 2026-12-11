@@ -46,7 +46,7 @@ data class LiveMapUiState(
     val focusedMemberId: String? = null,
     val showOnlyMyRoute: Boolean = false,
     val incomingSos: SosEvent? = null,
-    val acknowledgedByResponderName: String? = null,
+    val acknowledgedResponders: List<String> = emptyList(),
 )
 
 @HiltViewModel
@@ -111,8 +111,10 @@ class LiveMapViewModel @Inject constructor(
             it.tripId == active?.id && it.userId != userId && it.status != SosStatus.RESOLVED
         }
         val myAckedSos = sosList.firstOrNull {
-            it.tripId == active?.id && it.userId == userId && it.status == SosStatus.ACKNOWLEDGED && !it.responderName.isNullOrBlank()
+            it.tripId == active?.id && it.userId == userId && it.status == SosStatus.ACKNOWLEDGED
         }
+        val ackedResponders = myAckedSos?.responders?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(myAckedSos?.responderName?.takeIf(String::isNotBlank))
 
         LiveMapUiState(
             joined = active != null && active.id == values[7],
@@ -122,7 +124,7 @@ class LiveMapViewModel @Inject constructor(
             focusedMemberId = focused,
             showOnlyMyRoute = mineOnly,
             incomingSos = incoming,
-            acknowledgedByResponderName = myAckedSos?.responderName,
+            acknowledgedResponders = ackedResponders,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
 
@@ -268,7 +270,27 @@ class LiveMapViewModel @Inject constructor(
     }
 
     fun startNavigation(trip: Trip, targetOverride: Place? = null) {
-        navigationEngine.startNavigation(trip, uiState.value.currentUserId, targetOverride)
+        val userId = uiState.value.currentUserId
+        navigationEngine.startNavigation(trip, userId, targetOverride)
+        if (targetOverride == null && trip.origin.name.equals("Current Location", ignoreCase = true)) {
+            val live = tripSession.state.value.lastPoint
+            val routeStart = navigationEngine.state.value.activeRoute?.polyline?.firstOrNull()
+            if (live != null && routeStart != null &&
+                com.waysync.app.core.navigation.NavigationMath.distanceMeters(routeStart, live) > 80.0
+            ) {
+                val mode = trip.members.firstOrNull { it.user.id == userId }?.mode ?: TravelMode.MOTORCYCLE
+                viewModelScope.launch {
+                    val fresh = runCatching { tripRepo.recalculateRoute(trip.id, mode, live) }.getOrNull().orEmpty()
+                    if (fresh.isNotEmpty()) {
+                        val updatedTrip = trip.copy(
+                            origin = trip.origin.copy(location = live),
+                            routes = trip.routes.filterNot { it.mode == mode } + fresh,
+                        )
+                        navigationEngine.startNavigation(updatedTrip, userId, targetOverride = null)
+                    }
+                }
+            }
+        }
     }
 
     fun stopNavigation() {

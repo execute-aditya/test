@@ -214,6 +214,7 @@ internal fun SosEventDto.toDomain(): SosEvent {
         status = st,
         acknowledgedBy = acknowledgedBy,
         responderName = responderName,
+        responders = responders.ifEmpty { listOfNotNull(responderName) },
         resolvedAt = resolved,
     )
 }

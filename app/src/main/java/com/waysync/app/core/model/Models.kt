@@ -141,8 +141,18 @@ data class SosEvent(
     val deliveredTo: Set<String> = emptySet(),
     val acknowledgedBy: String? = null,
     val responderName: String? = null,
+    val responders: List<String> = emptyList(),
     val resolvedAt: Instant? = null,
 )
+
+fun formatSosRespondersBanner(responders: List<String>): String? {
+    val clean = responders.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    return when (clean.size) {
+        0 -> null
+        1 -> "${clean[0]} received the SOS and is on their way to you"
+        else -> "${clean.joinToString(", ")} received the SOS and they're on their way to you"
+    }
+}
 
 data class AppNotification(
     val id: String,

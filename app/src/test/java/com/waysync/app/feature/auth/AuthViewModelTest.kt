@@ -20,10 +20,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthViewModelTest {
+    @get:Rule
+    val timeoutRule: Timeout = Timeout(15, TimeUnit.SECONDS)
+
     private val dispatcher = StandardTestDispatcher()
 
     @Before

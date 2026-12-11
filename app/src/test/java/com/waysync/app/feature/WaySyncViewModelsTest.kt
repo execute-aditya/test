@@ -7,6 +7,7 @@ import com.waysync.app.core.navigation.TurnByTurnNavigationEngine
 import com.waysync.app.core.navigation.VoicePromptSpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import com.waysync.app.core.model.BatteryMode
 import com.waysync.app.core.model.SosStatus
 import com.waysync.app.core.model.TravelMode
@@ -33,10 +34,16 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaySyncViewModelsTest {
+    @get:Rule
+    val timeoutRule: Timeout = Timeout(15, TimeUnit.SECONDS)
+
     private val dispatcher = StandardTestDispatcher()
 
     @Before
@@ -137,7 +144,7 @@ class WaySyncViewModelsTest {
         )
         val tripsVm = TripsViewModel(repo, repo, repo, tripSession)
         val mapVm = LiveMapViewModel(repo, repo, repo, tripSession, navEngine, null)
-        val safetyVm = SafetyViewModel(repo, repo, repo, repo, navEngine)
+        val safetyVm = SafetyViewModel(repo, repo, repo, repo, navEngine, backgroundScope)
         val profileVm = ProfileViewModel(repo, repo, repo, repo)
 
         val mapJob = launch { mapVm.uiState.collect() }
@@ -147,7 +154,7 @@ class WaySyncViewModelsTest {
         val activeId = mapVm.uiState.value.activeTrip!!.id
         var sentEventId = ""
         safetyVm.sendSos(activeId) { sentEventId = it }
-        advanceUntilIdle()
+        testScheduler.runCurrent()
         assertTrue(sentEventId.isNotBlank())
 
         var resolved = false
@@ -178,5 +185,6 @@ class WaySyncViewModelsTest {
 
         mapJob.cancel()
         profJob.cancel()
+        navScope.cancel()
     }
 }

@@ -202,7 +202,8 @@ fun LiveMapScreen(
                     }
                 }
             }
-            if (uiState.acknowledgedByResponderName != null) {
+            val ackBanner = com.waysync.app.core.model.formatSosRespondersBanner(uiState.acknowledgedResponders)
+            if (ackBanner != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
@@ -217,7 +218,7 @@ fun LiveMapScreen(
                     ) {
                         Box(Modifier.size(8.dp).background(WaySyncColors.Positive, CircleShape))
                         Text(
-                            text = "${uiState.acknowledgedByResponderName} is on the way to you",
+                            text = ackBanner,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = WaySyncColors.Primary,

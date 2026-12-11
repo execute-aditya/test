@@ -16,6 +16,7 @@ class SosEventResponse(BaseModel):
     status: str
     acknowledged_by: str | None = None
     responder_name: str | None = None
+    responders: list[str] = Field(default_factory=list)
     created_at: datetime
     resolved_at: datetime | None = None
 

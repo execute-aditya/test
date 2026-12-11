@@ -162,11 +162,13 @@ def test_sync_point_geofence_separation_sos_and_summary(tmp_path):
             assert acked.status_code == 200
             assert acked.json()["status"] == "ACKNOWLEDGED"
             assert acked.json()["responder_name"] == "Rohan"
+            assert acked.json()["responders"] == ["Rohan"]
 
             active_sos = client.get(f"/v1/trips/{trip_id}/sos", headers=lead_headers)
             assert active_sos.status_code == 200
             assert len(active_sos.json()) == 1
             assert active_sos.json()[0]["responder_name"] == "Rohan"
+            assert active_sos.json()[0]["responders"] == ["Rohan"]
 
             resolved = client.post(f"/v1/sos/{sos_id}/resolve", headers=lead_headers)
             assert resolved.status_code == 200
