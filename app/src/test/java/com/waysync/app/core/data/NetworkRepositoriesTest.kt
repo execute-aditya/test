@@ -1,0 +1,128 @@
+package com.waysync.app.core.data
+
+import com.waysync.app.core.model.AvatarTone
+import com.waysync.app.core.model.GroupRole
+import com.waysync.app.core.model.TravelMode
+import com.waysync.app.core.network.*
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import retrofit2.Call
+
+class NetworkRepositoriesTest {
+
+    private class FakeAuthApi : AuthApi {
+        var lastRequestedPhone: String? = null
+        override suspend fun requestOtp(body: OtpRequestDto): OtpRequestResponseDto {
+            lastRequestedPhone = body.phone
+            return OtpRequestResponseDto(sent = true, devOtp = "123456")
+        }
+
+        override suspend fun verifyOtp(body: OtpVerifyRequestDto): AuthTokensResponseDto {
+            return AuthTokensResponseDto(
+                accessToken = "access-123",
+                refreshToken = "refresh-456",
+                user = UserDto(
+                    id = "u-1",
+                    name = "Aditya",
+                    phone = body.phone,
+                    defaultMode = "MOTORCYCLE",
+                    avatarTone = "TEAL",
+                    createdAt = Instant.now().toString(),
+                ),
+            )
+        }
+
+        override fun refreshSync(body: RefreshRequestDto): Call<AuthTokensResponseDto> {
+            throw UnsupportedOperationException("Not needed in this test")
+        }
+    }
+
+    private class FakeWaySyncApi : WaySyncApi {
+        private var currentUser = UserDto(
+            id = "u-1",
+            name = "Aditya",
+            phone = "+91 98765 43210",
+            defaultMode = "MOTORCYCLE",
+            avatarTone = "TEAL",
+            createdAt = Instant.now().toString(),
+        )
+        private val groups = mutableListOf<GroupDto>()
+
+        override suspend fun getMe(): UserDto = currentUser
+
+        override suspend fun updateMe(body: UpdateProfileRequestDto): UserDto {
+            currentUser = currentUser.copy(
+                name = body.name ?: currentUser.name,
+                defaultMode = body.defaultMode ?: currentUser.defaultMode,
+                avatarTone = body.avatarTone ?: currentUser.avatarTone,
+            )
+            return currentUser
+        }
+
+        override suspend fun registerFcmToken(body: FcmTokenRequestDto) {}
+
+        override suspend fun createGroup(body: CreateGroupRequestDto): GroupDto {
+            val g = GroupDto(
+                id = "g-${groups.size + 1}",
+                name = body.name,
+                description = body.description,
+                ownerId = currentUser.id,
+                inviteCode = "WAY-TEST01",
+                expiresAt = body.expiresAt,
+                createdAt = Instant.now().toString(),
+                members = listOf(GroupMemberDto(currentUser, "OWNER", Instant.now().toString())),
+            )
+            groups.add(g)
+            return g
+        }
+
+        override suspend fun listGroups(): List<GroupDto> = groups.toList()
+        override suspend fun getGroup(id: String): GroupDto = groups.first { it.id == id }
+        override suspend fun updateGroup(id: String, body: UpdateGroupRequestDto): GroupDto = getGroup(id)
+        override suspend fun deleteGroup(id: String) { groups.removeAll { it.id == id } }
+        override suspend fun createInvite(id: String, body: CreateInviteRequestDto): InviteDto =
+            InviteDto("i-1", id, "WAY-TEST01")
+
+        override suspend fun joinByCode(code: String): GroupDto = groups.first { it.inviteCode == code }
+        override suspend fun changeMemberRole(groupId: String, userId: String, body: UpdateMemberRoleRequestDto): GroupDto =
+            getGroup(groupId)
+        override suspend fun removeMember(groupId: String, userId: String) {}
+    }
+
+    @Test
+    fun networkAuthAndGroupRepositoriesPersistTokensAndSyncSession() = runBlocking {
+        val authApi = FakeAuthApi()
+        val api = FakeWaySyncApi()
+        val tokens = InMemoryTokenStorage()
+        val session = InMemorySessionStorage()
+        val fallback = FakeWaySyncRepository(sessionStorage = session)
+
+        val authRepo = NetworkAuthRepository(authApi, api, tokens, session, fallback)
+        val groupRepo = NetworkGroupRepository(api, tokens, fallback)
+
+        assertNull(authRepo.currentUser.value)
+
+        authRepo.requestOtp("+91 98765 43210")
+        assertEquals("+91 98765 43210", authApi.lastRequestedPhone)
+
+        assertTrue(authRepo.verifyOtp("+91 98765 43210", "123456"))
+        assertEquals("access-123", tokens.accessToken())
+        assertEquals("refresh-456", tokens.refreshToken())
+        assertTrue(session.state.value.isSignedIn)
+
+        authRepo.updateProfile("Aditya K", TravelMode.BICYCLE, AvatarTone.NAVY)
+        assertEquals("Aditya K", authRepo.currentUser.value?.name)
+        assertEquals(TravelMode.BICYCLE, session.state.value.preferredMode)
+
+        val created = groupRepo.createGroup("Weekend Riders", "Panvel")
+        assertEquals("WAY-TEST01", created.inviteCode)
+        assertEquals(GroupRole.OWNER, created.members.single().role)
+
+        authRepo.signOut()
+        assertNull(tokens.accessToken())
+        assertNull(authRepo.currentUser.value)
+        assertFalse(session.state.value.isSignedIn)
+    }
+}

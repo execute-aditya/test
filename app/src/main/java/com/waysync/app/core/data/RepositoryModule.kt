@@ -1,6 +1,9 @@
 package com.waysync.app.core.data
 
 import android.content.Context
+import com.waysync.app.core.network.AuthApi
+import com.waysync.app.core.network.TokenStorage
+import com.waysync.app.core.network.WaySyncApi
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -15,8 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class RepositoryModule {
-    @Binds abstract fun auth(repository: FakeWaySyncRepository): AuthRepository
-    @Binds abstract fun groups(repository: FakeWaySyncRepository): GroupRepository
+    @Binds abstract fun auth(repository: NetworkAuthRepository): AuthRepository
+    @Binds abstract fun groups(repository: NetworkGroupRepository): GroupRepository
     @Binds abstract fun trips(repository: FakeWaySyncRepository): TripRepository
     @Binds abstract fun safety(repository: FakeWaySyncRepository): SafetyRepository
     @Binds abstract fun settings(repository: FakeWaySyncRepository): SettingsRepository
@@ -30,11 +33,40 @@ abstract class RepositoryModule {
 
         @Provides
         @Singleton
-        fun provideRepository(
+        fun provideFakeRepository(
             sessionStorage: SessionStorage,
         ) = FakeWaySyncRepository(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             sessionStorage = sessionStorage,
+        )
+
+        @Provides
+        @Singleton
+        fun provideNetworkAuthRepository(
+            authApi: AuthApi,
+            api: WaySyncApi,
+            tokenStorage: TokenStorage,
+            sessionStorage: SessionStorage,
+            fallback: FakeWaySyncRepository,
+        ) = NetworkAuthRepository(
+            authApi = authApi,
+            api = api,
+            tokenStorage = tokenStorage,
+            sessionStorage = sessionStorage,
+            fallback = fallback,
+        )
+
+        @Provides
+        @Singleton
+        fun provideNetworkGroupRepository(
+            api: WaySyncApi,
+            tokenStorage: TokenStorage,
+            fallback: FakeWaySyncRepository,
+        ) = NetworkGroupRepository(
+            api = api,
+            tokenStorage = tokenStorage,
+            fallback = fallback,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }
 }
