@@ -172,33 +172,23 @@ fun ReceivedSosScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 WaySyncPrimaryButton(
-                    text = "Navigate to $senderName",
+                    text = "I'm on my way · Navigate",
                     icon = Icons.Rounded.Navigation,
                     enabled = senderPos != null,
                     onClick = { senderPos?.let { onNavigateToMember?.invoke(Place(senderName, it)) } },
                 )
-                Row(
+                WaySyncSecondaryButton(
+                    text = "Call $senderName",
+                    icon = Icons.Rounded.Call,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    WaySyncSecondaryButton(
-                        text = "Call $senderName",
-                        icon = Icons.Rounded.Call,
-                        modifier = Modifier.weight(1f),
-                        enabled = !sender?.phone.isNullOrBlank(),
-                        onClick = {
-                            val phone = sender?.phone.orEmpty()
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-                            }
-                        },
-                    )
-                    WaySyncSecondaryButton(
-                        text = "I'm on my way",
-                        modifier = Modifier.weight(1f),
-                        onClick = onAcknowledge,
-                    )
-                }
+                    enabled = !sender?.phone.isNullOrBlank(),
+                    onClick = {
+                        val phone = sender?.phone.orEmpty()
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                        }
+                    },
+                )
             }
         }
     }

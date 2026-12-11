@@ -121,6 +121,28 @@ class NetworkTripRepository(
         avoidTolls: Boolean,
     ): List<RouteOption> = startRouteLoad(tripId, mode, avoidTolls).initial.await()
 
+    override suspend fun recalculateRoute(
+        tripId: String,
+        mode: TravelMode,
+        origin: GeoPoint,
+    ): List<RouteOption> {
+        val dtos = api.getRouteOptions(
+            tripId = tripId,
+            mode = mode.name,
+            avoidTolls = false,
+            originLat = origin.latitude,
+            originLng = origin.longitude,
+        )
+        val routes = dtos.map { it.toDomain() }
+        if (routes.isNotEmpty()) {
+            tripList.value = tripList.value.map { t ->
+                if (t.id != tripId) t
+                else t.copy(routes = t.routes.filterNot { it.mode == mode } + routes)
+            }
+        }
+        return routes
+    }
+
     private fun startRouteLoad(tripId: String, mode: TravelMode, avoidTolls: Boolean): RouteLoad {
         val trip = tripList.value.firstOrNull { it.id == tripId }
         val userId = userFlow?.value?.id ?: trip?.members?.firstOrNull()?.user?.id.orEmpty()

@@ -46,6 +46,7 @@ data class LiveMapUiState(
     val focusedMemberId: String? = null,
     val showOnlyMyRoute: Boolean = false,
     val incomingSos: SosEvent? = null,
+    val acknowledgedByResponderName: String? = null,
 )
 
 @HiltViewModel
@@ -107,7 +108,10 @@ class LiveMapViewModel @Inject constructor(
         } else trips.firstOrNull { it.status == TripStatus.ACTIVE } ?: trips.firstOrNull { it.status == TripStatus.PAUSED }
         val userId = user?.id.orEmpty()
         val incoming = sosList.firstOrNull {
-            it.tripId == active?.id && it.userId != userId && it.status == SosStatus.SENT
+            it.tripId == active?.id && it.userId != userId && it.status != SosStatus.RESOLVED
+        }
+        val myAckedSos = sosList.firstOrNull {
+            it.tripId == active?.id && it.userId == userId && it.status == SosStatus.ACKNOWLEDGED && !it.responderName.isNullOrBlank()
         }
 
         LiveMapUiState(
@@ -118,12 +122,16 @@ class LiveMapViewModel @Inject constructor(
             focusedMemberId = focused,
             showOnlyMyRoute = mineOnly,
             incomingSos = incoming,
+            acknowledgedByResponderName = myAckedSos?.responderName,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveMapUiState())
 
     val trips: StateFlow<List<Trip>> = tripRepo.trips
 
-    val incomingSosId = uiState.map { if (it.joined) it.incomingSos?.id else null }.distinctUntilChanged()
+    val incomingSosId = uiState.map {
+        val sos = it.incomingSos
+        if (it.joined && sos != null && sos.status == SosStatus.SENT) sos.id else null
+    }.distinctUntilChanged()
 
     init {
         viewModelScope.launch {
@@ -146,6 +154,19 @@ class LiveMapViewModel @Inject constructor(
                     selectedId.value = null
                     if (user != null) completed.send(id)
                 } else if (status == TripStatus.PAUSED) stopSession()
+            }
+        }
+        viewModelScope.launch {
+            combine(navState, safetyRepo.sosEvents, uiState) { nav, sosList, ui ->
+                Triple(nav.sosNavigationTargetName, sosList, ui)
+            }.collect { (targetName, sosList, ui) ->
+                val activeTrip = ui.activeTrip
+                if (targetName != null && activeTrip != null) {
+                    val anyActive = sosList.any { it.tripId == activeTrip.id && it.status != SosStatus.RESOLVED }
+                    if (!anyActive) {
+                        navigationEngine.clearSosAndResumeTrip(activeTrip, ui.currentUserId)
+                    }
+                }
             }
         }
     }
@@ -264,6 +285,10 @@ class LiveMapViewModel @Inject constructor(
             navigationEngine.startNavigation(trip, uiState.value.currentUserId)
         }
         navigationEngine.toggleSimulation()
+    }
+
+    fun clearSosAndResumeTrip(trip: Trip) {
+        navigationEngine.clearSosAndResumeTrip(trip, uiState.value.currentUserId)
     }
 
     fun pauseOrResume(trip: Trip) {

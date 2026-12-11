@@ -34,6 +34,7 @@ data class NewTripUiState(
     val tripName: String = "",
     val originName: String = "Current Location",
     val originLocation: GeoPoint? = null,
+    val isAcquiringGps: Boolean = false,
     val destinationName: String = "",
     val destinationLocation: GeoPoint? = null,
     val originSuggestions: List<Place> = emptyList(),
@@ -90,16 +91,18 @@ class TripsViewModel @Inject constructor(
             groupId = defaultGroup,
             originName = "Current Location",
             originLocation = liveOrigin,
+            isAcquiringGps = liveOrigin == null && locationHelper != null,
             mode = defaultMode,
             scheduledAt = Instant.now().plusSeconds(86400),
         )
         if (liveOrigin == null && locationHelper != null) {
             viewModelScope.launch {
-                val pt = locationHelper.fetchCurrentPoint() ?: return@launch
+                val pt = locationHelper.fetchCurrentPoint()
                 draft.update { cur ->
-                    if (cur.originName == "Current Location" && cur.originLocation == null) {
-                        cur.copy(originLocation = pt)
-                    } else cur
+                    cur.copy(
+                        isAcquiringGps = false,
+                        originLocation = if (cur.originName == "Current Location" && cur.originLocation == null) pt else cur.originLocation,
+                    )
                 }
             }
         }
@@ -196,8 +199,12 @@ class TripsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val resolvedOrigin = when {
-                current.originName == "Current Location" ->
-                    tripSession.state.value.lastPoint ?: current.originLocation ?: locationHelper?.fetchCurrentPoint()
+                current.originName == "Current Location" -> {
+                    draft.update { it.copy(isAcquiringGps = true, error = null) }
+                    val fresh = locationHelper?.fetchCurrentPoint() ?: tripSession.state.value.lastPoint ?: current.originLocation
+                    draft.update { it.copy(isAcquiringGps = false, originLocation = fresh ?: it.originLocation) }
+                    fresh
+                }
                 current.originLocation != null -> current.originLocation
                 else -> photonSearch?.search(current.originName)?.firstOrNull()?.location
             }

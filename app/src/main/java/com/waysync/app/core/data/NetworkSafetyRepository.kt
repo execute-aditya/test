@@ -78,9 +78,12 @@ class NetworkSafetyRepository(
     }
 
     override suspend fun acknowledgeSos(eventId: String) {
-        events.update { list -> list.map {
-            if (it.id == eventId && it.status == SosStatus.SENT) it.copy(status = SosStatus.ACKNOWLEDGED) else it
-        } }
+        events.update { list ->
+            list.map {
+                if (it.id == eventId && it.status == SosStatus.SENT) it.copy(status = SosStatus.ACKNOWLEDGED) else it
+            }
+        }
+        runCatching { api.acknowledgeSos(eventId).toDomain().also(::mergeAlert) }
     }
 
     override suspend fun resolveSos(eventId: String) {
@@ -113,6 +116,20 @@ class NetworkSafetyRepository(
                     status = SosStatus.SENT,
                 )
                 mergeAlert(sos)
+            }
+            "sos_acknowledged" -> {
+                val id = alert.eventId ?: return
+                events.update { list ->
+                    list.map {
+                        if (it.id == id && it.status != SosStatus.RESOLVED) {
+                            it.copy(
+                                status = SosStatus.ACKNOWLEDGED,
+                                acknowledgedBy = alert.userId.ifBlank { it.acknowledgedBy },
+                                responderName = alert.userName ?: it.responderName,
+                            )
+                        } else it
+                    }
+                }
             }
             "sos_resolved" -> {
                 val id = alert.eventId ?: return

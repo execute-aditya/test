@@ -141,6 +141,8 @@ class NetworkRepositoriesTest {
             tripId: String,
             mode: String,
             avoidTolls: Boolean,
+            originLat: Double?,
+            originLng: Double?,
         ): List<RouteOptionDto> {
             routeCalls++
             delay(routeDelay)
@@ -181,6 +183,17 @@ class NetworkRepositoriesTest {
                 userId = currentUser.id,
                 lat = body.lat,
                 lng = body.lng,
+                createdAt = Instant.now().toString(),
+            )
+
+        override suspend fun acknowledgeSos(eventId: String): SosEventDto =
+            SosEventDto(
+                id = eventId,
+                tripId = "t-1",
+                userId = currentUser.id,
+                status = "ACKNOWLEDGED",
+                acknowledgedBy = currentUser.id,
+                responderName = currentUser.name,
                 createdAt = Instant.now().toString(),
             )
 

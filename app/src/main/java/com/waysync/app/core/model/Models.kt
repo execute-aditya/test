@@ -139,6 +139,8 @@ data class SosEvent(
     val createdAt: Instant,
     val status: SosStatus = SosStatus.SENT,
     val deliveredTo: Set<String> = emptySet(),
+    val acknowledgedBy: String? = null,
+    val responderName: String? = null,
     val resolvedAt: Instant? = null,
 )
 

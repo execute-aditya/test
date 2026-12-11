@@ -212,6 +212,8 @@ internal fun SosEventDto.toDomain(): SosEvent {
         location = if (lat != null && lng != null) GeoPoint(lat, lng) else null,
         createdAt = created,
         status = st,
+        acknowledgedBy = acknowledgedBy,
+        responderName = responderName,
         resolvedAt = resolved,
     )
 }

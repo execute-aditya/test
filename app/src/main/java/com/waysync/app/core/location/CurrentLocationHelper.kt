@@ -21,23 +21,33 @@ class CurrentLocationHelper @Inject constructor(
     @SuppressLint("MissingPermission")
     suspend fun fetchCurrentPoint(): GeoPoint? {
         if (!LocationTrackingService.hasLocationPermission(context)) return null
-        val last = withTimeoutOrNull(1_500L) {
-            suspendCancellableCoroutine { cont ->
-                fusedClient.lastLocation
-                    .addOnSuccessListener { loc ->
-                        cont.resume(loc?.let { GeoPoint(it.latitude, it.longitude) })
-                    }
-                    .addOnFailureListener { cont.resume(null) }
-            }
-        }
-        if (last != null) return last
-        return withTimeoutOrNull(3_000L) {
+        val fresh = withTimeoutOrNull(4_000L) {
             suspendCancellableCoroutine { cont ->
                 fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
                     .addOnSuccessListener { loc ->
-                        cont.resume(loc?.let { GeoPoint(it.latitude, it.longitude) })
+                        val valid = loc?.takeIf { !(it.latitude == 0.0 && it.longitude == 0.0) }
+                        if (cont.isActive) cont.resume(valid?.let { GeoPoint(it.latitude, it.longitude) })
                     }
-                    .addOnFailureListener { cont.resume(null) }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }
+        }
+        if (fresh != null) return fresh
+
+        return withTimeoutOrNull(1_500L) {
+            suspendCancellableCoroutine { cont ->
+                fusedClient.lastLocation
+                    .addOnSuccessListener { loc ->
+                        val ageMs = loc?.let { System.currentTimeMillis() - it.time } ?: Long.MAX_VALUE
+                        val valid = loc?.takeIf {
+                            !(it.latitude == 0.0 && it.longitude == 0.0) && ageMs in 0..60_000L
+                        }
+                        if (cont.isActive) cont.resume(valid?.let { GeoPoint(it.latitude, it.longitude) })
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
             }
         }
     }

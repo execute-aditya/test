@@ -500,6 +500,7 @@ fun WaySyncNavHost(initialSosEventId: String? = null) {
                         onDropSyncPoint = { tid, point ->
                             vm.addSyncPoint(tid, "Pinned Stop", point) {}
                         },
+                        onClearSosNavigation = vm::clearSosAndResumeTrip,
                     )
                 }
 

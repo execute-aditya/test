@@ -235,18 +235,22 @@ class TripWebSocketClient @Inject constructor(
                 }?.toSet().orEmpty()
                 TripWsEvent.SyncPointUpdate(tripId, spId, status, arrived)
             }
-            "sos_alert", "sos_resolved", "alert" -> {
+            "sos_alert", "sos_acknowledged", "sos_resolved", "alert" -> {
                 val kind = when (type) {
                     "sos_alert" -> "sos"
+                    "sos_acknowledged" -> "sos_acknowledged"
                     "sos_resolved" -> "sos_resolved"
                     else -> obj["alert_kind"]?.jsonPrimitive?.content ?: return null
                 }
-                val userId = obj["user_id"]?.jsonPrimitive?.content.orEmpty()
+                val userId = obj["user_id"]?.jsonPrimitive?.content
+                    ?: obj["responder_id"]?.jsonPrimitive?.content.orEmpty()
+                val userName = obj["user_name"]?.jsonPrimitive?.content
+                    ?: obj["responder_name"]?.jsonPrimitive?.content
                 TripWsEvent.Alert(
                     tripId = tripId,
                     alertKind = kind,
                     userId = userId,
-                    userName = obj["user_name"]?.jsonPrimitive?.content,
+                    userName = userName,
                     eventId = obj["event_id"]?.jsonPrimitive?.content,
                     lat = obj["lat"]?.jsonPrimitive?.doubleOrNull,
                     lng = obj["lng"]?.jsonPrimitive?.doubleOrNull,

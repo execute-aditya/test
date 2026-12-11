@@ -252,6 +252,8 @@ data class SosEventDto(
     val lat: Double? = null,
     val lng: Double? = null,
     val status: String = "SENT",
+    @SerialName("acknowledged_by") val acknowledgedBy: String? = null,
+    @SerialName("responder_name") val responderName: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("resolved_at") val resolvedAt: String? = null,
 )
@@ -387,6 +389,8 @@ interface WaySyncApi {
         @Path("id") tripId: String,
         @Query("mode") mode: String,
         @Query("avoid_tolls") avoidTolls: Boolean = false,
+        @Query("origin_lat") originLat: Double? = null,
+        @Query("origin_lng") originLng: Double? = null,
     ): List<RouteOptionDto>
 
     @PUT("trips/{id}/me/route")
@@ -415,6 +419,9 @@ interface WaySyncApi {
         @Path("id") tripId: String,
         @Body body: SosTriggerRequestDto,
     ): SosEventDto
+
+    @POST("sos/{id}/acknowledge")
+    suspend fun acknowledgeSos(@Path("id") eventId: String): SosEventDto
 
     @POST("sos/{id}/resolve")
     suspend fun resolveSos(@Path("id") eventId: String): SosEventDto

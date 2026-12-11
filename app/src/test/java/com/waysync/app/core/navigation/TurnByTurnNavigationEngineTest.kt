@@ -113,6 +113,12 @@ class TurnByTurnNavigationEngineTest {
             val baseRepo = FakeWaySyncRepository(sessionStorage = InMemorySessionStorage())
             var rerouteCalls = 0
             val spyingRepo = object : TripRepository by baseRepo {
+                override suspend fun recalculateRoute(
+                    tripId: String,
+                    mode: TravelMode,
+                    origin: GeoPoint,
+                ): List<RouteOption> = getRouteOptions(tripId, mode, avoidTolls = false)
+
                 override suspend fun getRouteOptions(
                     tripId: String,
                     mode: TravelMode,

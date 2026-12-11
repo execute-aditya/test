@@ -274,7 +274,11 @@ fun NewTripScreen(
                         }
                     }
                     OutlinedTextField(
-                        value = uiState.originName,
+                        value = if (uiState.isAcquiringGps && uiState.originName == "Current Location") {
+                            "Acquiring GPS location..."
+                        } else {
+                            uiState.originName
+                        },
                         onValueChange = { onOriginChange(it, null) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,

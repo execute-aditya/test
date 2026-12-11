@@ -76,6 +76,7 @@ fun LiveMapScreen(
     onToggleSimulation: (Trip) -> Unit = {},
     onLocationGranted: () -> Unit = {},
     onDropSyncPoint: (String, com.waysync.app.core.model.GeoPoint) -> Unit = { _, _ -> },
+    onClearSosNavigation: (Trip) -> Unit = {},
 ) {
     val trip = uiState.activeTrip
     if (trip == null) {
@@ -175,6 +176,55 @@ fun LiveMapScreen(
                 .padding(horizontal = WaySyncLayout.PageMargin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (navState.sosNavigationTargetName != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.AlertTint,
+                    border = BorderStroke(1.dp, WaySyncColors.Alert.copy(alpha = 0.5f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Navigating to ${navState.sosNavigationTargetName}'s SOS",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaySyncColors.Alert,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onClearSosNavigation(trip) }) {
+                            Text("Clear SOS & Resume Trip", style = MaterialTheme.typography.labelMedium, color = WaySyncColors.Primary)
+                        }
+                    }
+                }
+            }
+            if (uiState.acknowledgedByResponderName != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = WaySyncColors.PrimaryTint,
+                    border = BorderStroke(1.dp, WaySyncColors.Primary.copy(alpha = 0.4f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(8.dp).background(WaySyncColors.Positive, CircleShape))
+                        Text(
+                            text = "${uiState.acknowledgedByResponderName} is on the way to you",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WaySyncColors.Primary,
+                        )
+                    }
+                }
+            }
             if (navState.isNavigating) {
                 ActiveManeuverBanner(
                     navState = navState,
@@ -391,15 +441,6 @@ fun LiveMapScreen(
                         }
                     }
                 }
-            }
-        }
-
-        if (BuildConfig.DEBUG && uiState.joined && trip.status == TripStatus.ACTIVE) {
-            FilledTonalButton(
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = WaySyncLayout.PageMargin),
-                onClick = { onToggleSimulation(trip) },
-            ) {
-                Text(if (navState.isSimulating) "Stop simulation" else "Simulate Movement")
             }
         }
 

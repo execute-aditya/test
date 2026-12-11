@@ -279,7 +279,11 @@ private fun MapLibreOpenFreeMapSurface(
                         .build()
                     lc.activateLocationComponent(opts)
                     lc.isLocationComponentEnabled = true
-                    lc.cameraMode = if (followUser) CameraMode.TRACKING else CameraMode.NONE
+                    lc.cameraMode = when {
+                        followUser && isNavigating -> CameraMode.TRACKING_COMPASS
+                        followUser -> CameraMode.TRACKING
+                        else -> CameraMode.NONE
+                    }
                     lc.renderMode = RenderMode.COMPASS
                 }
                 styleLoaded = true
@@ -308,7 +312,11 @@ private fun MapLibreOpenFreeMapSurface(
                     time = System.currentTimeMillis()
                 }
                 lc.forceLocationUpdate(loc)
-                lc.cameraMode = if (followUser) CameraMode.TRACKING else CameraMode.NONE
+                lc.cameraMode = when {
+                    followUser && isNavigating -> CameraMode.TRACKING_COMPASS
+                    followUser -> CameraMode.TRACKING
+                    else -> CameraMode.NONE
+                }
             }
         }
         if (!followUser) return@LaunchedEffect

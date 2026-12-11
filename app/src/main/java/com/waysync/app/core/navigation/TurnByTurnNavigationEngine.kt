@@ -91,6 +91,7 @@ data class NavigationUiState(
     val isOffRoute: Boolean = false,
     val userLocation: GeoPoint? = null,
     val userBearingDeg: Float = 0f,
+    val sosNavigationTargetName: String? = null,
 ) {
     val currentStep: RouteStep? get() = steps.getOrNull(currentStepIndex)
     val nextStep: RouteStep? get() = steps.getOrNull(currentStepIndex + 1)
@@ -205,6 +206,28 @@ class TurnByTurnNavigationEngine private constructor(
     private var lastRerouteAtMillis: Long = 0L
     private var consecutiveOffRouteCount: Int = 0
     private var activeMode: TravelMode = TravelMode.MOTORCYCLE
+    private var savedTripRoute: RouteOption? = null
+
+    fun startSosNavigation(trip: Trip, currentUserId: String, target: Place) {
+        if (savedTripRoute == null) {
+            savedTripRoute = _state.value.activeRoute
+        }
+        startNavigation(trip, currentUserId, targetOverride = target)
+        _state.update { it.copy(sosNavigationTargetName = target.name) }
+    }
+
+    fun clearSosAndResumeTrip(trip: Trip, currentUserId: String) {
+        val restored = savedTripRoute
+        savedTripRoute = null
+        if (restored != null) {
+            val tripWithRestored = trip.copy(
+                routes = trip.routes.filterNot { it.id == restored.id } + restored,
+            )
+            startNavigation(tripWithRestored, currentUserId, targetOverride = null)
+        } else {
+            startNavigation(trip, currentUserId, targetOverride = null)
+        }
+    }
 
     fun startNavigation(trip: Trip, currentUserId: String, targetOverride: Place? = null) {
         val me = trip.members.firstOrNull { it.user.id == currentUserId }
@@ -361,8 +384,10 @@ class TurnByTurnNavigationEngine private constructor(
         lastRerouteAtMillis = now
 
         scope.launch {
+            val origin = _state.value.userLocation
             val alternatives = runCatching {
-                tripRepo.getRouteOptions(tripId, activeMode, avoidTolls = false)
+                if (origin != null) tripRepo.recalculateRoute(tripId, activeMode, origin)
+                else tripRepo.getRouteOptions(tripId, activeMode, avoidTolls = false)
             }.getOrNull().orEmpty()
             val updated = alternatives.firstOrNull() ?: return@launch
             val withSteps = if (updated.steps.isNotEmpty()) updated else updated.copy(

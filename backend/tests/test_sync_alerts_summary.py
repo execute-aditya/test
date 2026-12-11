@@ -48,6 +48,7 @@ def test_sync_point_geofence_separation_sos_and_summary(tmp_path):
                 json={"phone": "+91 98765 43211", "code": "123456"},
             ).json()
             rider_headers = {"Authorization": f"Bearer {rider['access_token']}"}
+            client.patch("/v1/me", headers=rider_headers, json={"name": "Rohan"})
 
             # Emergency contact CRUD
             contact = client.post(
@@ -156,6 +157,16 @@ def test_sync_point_geofence_separation_sos_and_summary(tmp_path):
             )
             assert sos.status_code == 201
             sos_id = sos.json()["id"]
+
+            acked = client.post(f"/v1/sos/{sos_id}/acknowledge", headers=rider_headers)
+            assert acked.status_code == 200
+            assert acked.json()["status"] == "ACKNOWLEDGED"
+            assert acked.json()["responder_name"] == "Rohan"
+
+            active_sos = client.get(f"/v1/trips/{trip_id}/sos", headers=lead_headers)
+            assert active_sos.status_code == 200
+            assert len(active_sos.json()) == 1
+            assert active_sos.json()[0]["responder_name"] == "Rohan"
 
             resolved = client.post(f"/v1/sos/{sos_id}/resolve", headers=lead_headers)
             assert resolved.status_code == 200

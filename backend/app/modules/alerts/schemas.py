@@ -14,6 +14,8 @@ class SosEventResponse(BaseModel):
     lat: float | None = None
     lng: float | None = None
     status: str
+    acknowledged_by: str | None = None
+    responder_name: str | None = None
     created_at: datetime
     resolved_at: datetime | None = None
 

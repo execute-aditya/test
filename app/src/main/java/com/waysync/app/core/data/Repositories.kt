@@ -41,6 +41,8 @@ interface TripRepository {
     ): Trip
     suspend fun joinTrip(tripId: String, mode: TravelMode)
     suspend fun getRouteOptions(tripId: String, mode: TravelMode, avoidTolls: Boolean = false): List<RouteOption>
+    suspend fun recalculateRoute(tripId: String, mode: TravelMode, origin: GeoPoint): List<RouteOption> =
+        getRouteOptions(tripId, mode, avoidTolls = false)
     suspend fun selectRoute(tripId: String, routeId: String)
     suspend fun setTripStatus(tripId: String, status: TripStatus)
     suspend fun leaveTrip(tripId: String)

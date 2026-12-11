@@ -32,6 +32,8 @@ class SafetyViewModel @Inject constructor(
 ) : ViewModel() {
 
     val error = MutableStateFlow<String?>(null)
+    val activeSentSosEventId = MutableStateFlow<String?>(null)
+    val isResolvingSos = MutableStateFlow(false)
     val sosEvents: StateFlow<List<SosEvent>> = safetyRepo.sosEvents
     val trips: StateFlow<List<Trip>> = tripRepo.trips
     val currentUserId: String get() = auth.currentUser.value?.id.orEmpty()
@@ -48,6 +50,7 @@ class SafetyViewModel @Inject constructor(
                     runCatching { tripRepo.joinTrip(tripId, mode) }
                 }
                 val sent = safetyRepo.sendSos(tripId)
+                activeSentSosEventId.value = sent.id
                 onSent(sent.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -62,10 +65,19 @@ class SafetyViewModel @Inject constructor(
     }
 
     fun resolveSos(eventId: String, onResolved: () -> Unit) {
+        val targetId = eventId.ifBlank { activeSentSosEventId.value.orEmpty() }
+        if (targetId.isBlank()) {
+            error.value = "No active SOS event to resolve."
+            return
+        }
         viewModelScope.launch {
             error.value = null
+            isResolvingSos.value = true
             try {
-                safetyRepo.resolveSos(eventId)
+                safetyRepo.resolveSos(targetId)
+                if (activeSentSosEventId.value == targetId) {
+                    activeSentSosEventId.value = null
+                }
                 onResolved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -75,6 +87,8 @@ class SafetyViewModel @Inject constructor(
                 error.value = "Network error: check your connection and try again."
             } catch (t: Throwable) {
                 error.value = t.message ?: "Could not resolve SOS."
+            } finally {
+                isResolvingSos.value = false
             }
         }
     }
@@ -93,6 +107,6 @@ class SafetyViewModel @Inject constructor(
     }
 
     fun navigateToMember(trip: Trip, target: Place) {
-        navigationEngine.startNavigation(trip, currentUserId, targetOverride = target)
+        navigationEngine.startSosNavigation(trip, currentUserId, target)
     }
 }

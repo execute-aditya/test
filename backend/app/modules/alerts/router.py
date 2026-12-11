@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.tables import EmergencyContact, EmergencyEvent, TripMember, User
+from app.models.tables import EmergencyContact, EmergencyEvent, TripEvent, TripMember, User
 from app.modules.alerts.schemas import (
     EmergencyContactRequest,
     EmergencyContactResponse,
@@ -40,12 +40,36 @@ async def get_active_sos(
     db: AsyncSession = Depends(get_db),
 ) -> list[SosEventResponse]:
     await _get_trip_and_check_member(db, trip_id, current_user.id)
-    rows = await db.scalars(
-        select(EmergencyEvent)
-        .where(EmergencyEvent.trip_id == trip_id, EmergencyEvent.status != "RESOLVED")
-        .order_by(EmergencyEvent.created_at.desc())
-    )
-    return [SosEventResponse.model_validate(event) for event in rows]
+    rows = (
+        await db.scalars(
+            select(EmergencyEvent)
+            .where(EmergencyEvent.trip_id == trip_id, EmergencyEvent.status != "RESOLVED")
+            .order_by(EmergencyEvent.created_at.desc())
+        )
+    ).all()
+    ack_events = (
+        await db.scalars(
+            select(TripEvent)
+            .where(TripEvent.trip_id == trip_id, TripEvent.type == "sos_acknowledged")
+            .order_by(TripEvent.created_at.desc())
+        )
+    ).all()
+    ack_by_event: dict[str, tuple[str | None, str | None]] = {}
+    for te in ack_events:
+        eid = (te.payload or {}).get("event_id")
+        if eid and eid not in ack_by_event:
+            ack_by_event[eid] = (
+                (te.payload or {}).get("responder_id"),
+                (te.payload or {}).get("responder_name"),
+            )
+    out: list[SosEventResponse] = []
+    for event in rows:
+        resp = SosEventResponse.model_validate(event)
+        ack = ack_by_event.get(event.id)
+        if ack:
+            resp.acknowledged_by, resp.responder_name = ack
+        out.append(resp)
+    return out
 
 
 @router.post("/trips/{trip_id}/alerts", response_model=SosEventResponse, status_code=201)
@@ -102,6 +126,53 @@ async def trigger_sos(
         high_priority=True,
     )
     return SosEventResponse.model_validate(event)
+
+
+@router.post("/sos/{event_id}/acknowledge", response_model=SosEventResponse)
+async def acknowledge_sos(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SosEventResponse:
+    event = (await db.execute(select(EmergencyEvent).where(EmergencyEvent.id == event_id))).scalar_one_or_none()
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SOS event not found")
+    await _get_trip_and_check_member(db, event.trip_id, current_user.id)
+    if event.status != "RESOLVED":
+        event.status = "ACKNOWLEDGED"
+    db.add(
+        TripEvent(
+            trip_id=event.trip_id,
+            user_id=current_user.id,
+            type="sos_acknowledged",
+            payload={
+                "event_id": event.id,
+                "responder_id": current_user.id,
+                "responder_name": current_user.name,
+            },
+        )
+    )
+    await db.commit()
+    await db.refresh(event)
+
+    await location_store.broadcast(
+        event.trip_id,
+        {
+            "v": 1,
+            "type": "sos_acknowledged",
+            "alert_kind": "sos_acknowledged",
+            "event_id": event.id,
+            "trip_id": event.trip_id,
+            "responder_id": current_user.id,
+            "responder_name": current_user.name,
+        },
+        settings,
+    )
+    resp = SosEventResponse.model_validate(event)
+    resp.acknowledged_by = current_user.id
+    resp.responder_name = current_user.name
+    return resp
 
 
 @router.post("/trips/{trip_id}/alerts/{event_id}/resolve", response_model=SosEventResponse)
